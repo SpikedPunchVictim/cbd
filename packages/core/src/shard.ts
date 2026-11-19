@@ -496,6 +496,8 @@ export function parseShard(
     )
   }
   const last = records[records.length - 1]
+  // The header check runs first: a concatenation of two whole shards trips both
+  // this and the end check below, and the header names the cause more directly.
   for (let index = 1; index < records.length; index += 1) {
     if (records[index]?.type === 'shard') {
       throw new IncompleteShardError(
@@ -503,6 +505,33 @@ export function parseShard(
           'two runs were appended to one path, so the coverage cannot be attributed to one run',
       )
     }
+  }
+  // A record behind an end record is a resumed writer, not a torn run: the run
+  // said it was finished before these records were written. `--partial` is about
+  // a missing end, so it does not relax this.
+  for (let index = 1; index < records.length; index += 1) {
+    if (records[index]?.type === 'end' && index !== records.length - 1) {
+      throw new IncompleteShardError(
+        `${source} contains a record after its end record at record ${String(index + 1)}; ` +
+          'two runs were appended to one path, so the coverage cannot be attributed to one run',
+      )
+    }
+  }
+  // The recorder gives repeated `(file, title)` pairs an ordinal, so a repeated
+  // identity within one shard is a second writer rather than a repeated title.
+  // An `attributed` record names its owner and can legitimately repeat.
+  const identities = new Set<string>()
+  for (const record of records) {
+    if (record.type !== 'test' || record.attributed === true) continue
+    const identity = `${record.title}\u0000${record.file ?? ''}\u0000${String(record.ordinal ?? 0)}`
+    if (identities.has(identity)) {
+      throw new IncompleteShardError(
+        `${source} records the same test identity twice (${JSON.stringify(record.title)} in ` +
+          `${record.file ?? 'an unnamed file'}); a second writer appended to the shard, so its ` +
+          'coverage cannot be attributed to one run',
+      )
+    }
+    identities.add(identity)
   }
   if (last?.type !== 'end' && options.allowIncomplete !== true) {
     throw new IncompleteShardError(

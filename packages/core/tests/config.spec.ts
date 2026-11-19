@@ -11,7 +11,7 @@ import { realpath } from '../src/paths.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
-import { configPath, loadConfig, loadConfigFile, parseConfig } from '../src/config.js'
+import { configPath, envConfig, loadConfig, loadConfigFile, parseConfig } from '../src/config.js'
 
 function tempRoot(): { root: string; cleanup: () => void } {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-config-')))
@@ -334,6 +334,49 @@ test('mapsDir must not be the repository root or a parent of it', () => {
     for (const mapsDir of ['maps', '.cbd/maps', '../shared-maps', join(tmpdir(), 'cbd-shared-maps')]) {
       assert.doesNotThrow(() => parseConfig({ mapsDir }, root), mapsDir)
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('CBD_MAPS_DIR overrides the config file without mutating it', () => {
+  const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-maps-env-')))
+  try {
+    const config = parseConfig({ mapsDir: 'maps' }, root)
+    const overridden = envConfig(config, { CBD_MAPS_DIR: '/shared/cbd-maps' })
+    assert.equal(overridden.mapsDir, '/shared/cbd-maps')
+    assert.equal(config.mapsDir, 'maps')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an absent or empty CBD_MAPS_DIR leaves mapsDir alone', () => {
+  const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-maps-env-')))
+  try {
+    const config = parseConfig({ mapsDir: 'maps' }, root)
+    assert.equal(envConfig(config, {}).mapsDir, 'maps')
+    assert.equal(envConfig(config, { CBD_MAPS_DIR: '' }).mapsDir, 'maps')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('CBD_MAPS_DIR is held to the same root/parent rule as the config key', () => {
+  const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-maps-env-')))
+  try {
+    const config = parseConfig({}, root)
+    for (const mapsDir of ['.', '..', root, join(root, '..')]) {
+      assert.throws(
+        () => envConfig(config, { CBD_MAPS_DIR: mapsDir }),
+        /CBD_MAPS_DIR must be a directory of its own/,
+        mapsDir,
+      )
+    }
+    assert.equal(
+      envConfig(config, { CBD_MAPS_DIR: '../shared-maps' }).mapsDir,
+      '../shared-maps',
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

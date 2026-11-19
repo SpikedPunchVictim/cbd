@@ -1084,7 +1084,9 @@ Paths are stored relative to the map's root and resolved when it is loaded, so a
 worktree answers the same in another checkout of the same commit.
 `mapsDir` exists for the case where the worktrees should not even carry their own copy: point it at
 an absolute path (the git common directory, a CI cache) and every checkout of the commit reads the
-same map, while shards and the selection file stay local.
+same map, while shards and the selection file stay local. `CBD_MAPS_DIR` sets the same value for one
+process and wins over the file, so callers that share a checkout need not share a config; it is held
+to the same guard (not the root or a parent of it).
 
 - `reaches(title, file[:line], { file? })` — `cbd reaches` — does this one test reach the file or
   line? Returns the resolved test, the target, whether the map has seen the file, the functions of

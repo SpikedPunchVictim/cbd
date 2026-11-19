@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync 
 import { basename, relative, resolve, sep } from 'node:path'
 import {
   createCbd,
+  envConfig,
   headCommit,
   loadConfig,
   loadConfigFile,
@@ -121,12 +122,15 @@ top level, else the working directory; --root overrides it. The config is
 means the safe defaults, a missing explicit one is an error.`
 
 function configFor(parsed: ParsedArgs): CbdConfig {
+  // `CBD_MAPS_DIR` applies here as well as inside `createCbd`: `collect`, `gc`
+  // and `flaky` read the config's `mapsDir` directly rather than through the
+  // factory, so one funnel is not enough.
   if (parsed.config !== undefined) {
     const loaded = loadConfigFile(parsed.config, parsed.root)
     if (loaded === undefined) throw new Error(`config file not found: ${parsed.config}`)
-    return loaded.config
+    return envConfig(loaded.config)
   }
-  return loadConfig(parsed.root)?.config ?? { root: parsed.root }
+  return envConfig(loadConfig(parsed.root)?.config ?? { root: parsed.root })
 }
 
 /** One `cbd:` prefix, whether the message came from this package or the core. */

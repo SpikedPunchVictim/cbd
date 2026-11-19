@@ -136,6 +136,26 @@ export function loadConfigFile(path: string, root: string): LoadedConfig | undef
   return { config: { ...parseConfig(parsed, root, path), configFile: realpath(path) }, path }
 }
 
+/** The environment variable that overrides `mapsDir`. */
+export const MAPS_DIR_ENV = 'CBD_MAPS_DIR'
+
+/**
+ * Applies the environment's `mapsDir` override.
+ *
+ * The config file is shared by every caller of a checkout, which is wrong for a
+ * wrapper that gives each caller its own maps. The environment wins over the file
+ * the way `CBD_SHARD` and `CBD_SELECTION` win over a default; an empty value is
+ * unset rather than a maps directory named `""`. The value has the config key's
+ * meaning — repository-relative unless absolute — and its guard: `gc` prunes this
+ * directory's children, so the root and its ancestors are refused.
+ */
+export function envConfig(config: CbdConfig, env: NodeJS.ProcessEnv = process.env): CbdConfig {
+  const mapsDir = env[MAPS_DIR_ENV]
+  if (mapsDir === undefined || mapsDir === '') return config
+  checkMapsDir(mapsDir, realpath(resolve(config.root)), MAPS_DIR_ENV)
+  return { ...config, mapsDir }
+}
+
 function strings(raw: unknown, key: string, path: string): string[] | undefined {
   if (raw === undefined) return undefined
   if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== 'string')) {
@@ -159,6 +179,24 @@ function resolveExisting(path: string): string {
   } catch {
     const parent = dirname(path)
     return parent === path ? path : join(resolveExisting(parent), basename(path))
+  }
+}
+
+/**
+ * Refuses a `mapsDir` that is the root or one of its ancestors.
+ *
+ * Shared by the config key and `CBD_MAPS_DIR`; `source` names which one in the
+ * message. A shared directory outside the root (an absolute path) is supported:
+ * `gc` prunes this directory's children, and only the root and above also hold
+ * the sources.
+ */
+function checkMapsDir(mapsDir: string, canonical: string, source: string): void {
+  const resolved = resolveExisting(resolve(canonical, mapsDir))
+  const rel = relative(resolved, canonical)
+  if (!(rel === '..' || rel.startsWith(`..${sep}`)) && !isAbsolute(rel)) {
+    throw new Error(
+      `cbd: ${source} must be a directory of its own, not the repository root or a parent of it: "${mapsDir}"`,
+    )
   }
 }
 
@@ -201,18 +239,7 @@ export function parseConfig(raw: unknown, root: string, path: string = configPat
     }
   }
   const mapsDir = file.mapsDir
-  if (typeof mapsDir === 'string') {
-    // `gc` prunes this directory's children. The root or one of its ancestors
-    // holds the sources, so it can only be a mistake; a shared directory outside
-    // the root (an absolute path) is the supported case.
-    const resolved = resolveExisting(resolve(canonical, mapsDir))
-    const rel = relative(resolved, canonical)
-    if (!(rel === '..' || rel.startsWith(`..${sep}`)) && !isAbsolute(rel)) {
-      throw new Error(
-        `cbd: ${path} "mapsDir" must be a directory of its own, not the repository root or a parent of it: "${mapsDir}"`,
-      )
-    }
-  }
+  if (typeof mapsDir === 'string') checkMapsDir(mapsDir, canonical, `${path} "mapsDir"`)
   const select = selectFrom(file, canonical, path)
   return {
     root: canonical,

@@ -85,8 +85,10 @@ export { matchesAnyGlob, matchesGlob } from './glob.js'
 
 export {
   configPath,
+  envConfig,
   loadConfig,
   loadConfigFile,
+  MAPS_DIR_ENV,
   parseConfig,
   type CbdConfigFile,
   type LoadedConfig,

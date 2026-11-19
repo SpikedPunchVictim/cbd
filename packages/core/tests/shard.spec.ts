@@ -155,6 +155,43 @@ test('a shard with a second header is refused', () => {
   assert.throws(() => parseShard(`${one}\n${one}`), /second shard header/)
 })
 
+test('a shard with a record after its end record is refused', () => {
+  assert.throws(
+    () => parseShard([HEADER, TEST_A, FOOTER, TEST_A].join('\n')),
+    /record after its end record/,
+  )
+})
+
+test('a shard with two end records is refused', () => {
+  assert.throws(() => parseShard([HEADER, TEST_A, FOOTER, FOOTER].join('\n')), /after its end record/)
+})
+
+test('a record after the end is refused even for a partial shard', () => {
+  assert.throws(
+    () => parseShard([HEADER, TEST_A, FOOTER, TEST_A].join('\n'), 's', { allowIncomplete: true }),
+    /record after its end record/,
+  )
+})
+
+test('a shard that records the same test identity twice is refused', () => {
+  assert.throws(
+    () => parseShard([HEADER, TEST_A, TEST_A, FOOTER].join('\n')),
+    /same test identity twice/,
+  )
+})
+
+test('a repeated title with distinct ordinals still parses', () => {
+  const second = TEST_A.replace('"title":"a"', '"title":"a","ordinal":1')
+  const records = parseShard([HEADER, TEST_A, second, FOOTER].join('\n'))
+  assert.equal(records.filter((record) => record.type === 'test').length, 2)
+})
+
+test('a repeated attributed identity still parses', () => {
+  const attributed = TEST_A.replace('"status"', '"attributed":true,"status"')
+  const records = parseShard([HEADER, attributed, attributed, FOOTER].join('\n'))
+  assert.equal(records.filter((record) => record.type === 'test').length, 2)
+})
+
 test('FileSink.reset starts a new run at the same path', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-sink-'))
   const path = join(dir, 'run.ndjson')

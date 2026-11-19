@@ -3,6 +3,19 @@
 All packages share a version. Dates are release dates; the working tree is `unreleased`
 until a tag is pushed and the publish workflow runs.
 
+## Unreleased
+
+- **A shard with a record after its end record, or the same test identity twice, is refused.** A
+  killed `cbd collect` whose shard path was then appended by a second writer parsed cleanly.
+  `parseShard` rejects a second shard header and requires the last record to be an `end`, but records
+  behind an `end` were unchecked, and a repeated `(title, file, ordinal)` merged without a word. Both
+  are now `IncompleteShardError`s naming the two-writer cause. `build --partial` still relaxes only a
+  missing end record, never an early one.
+- **`CBD_MAPS_DIR` overrides `mapsDir`.** The config file is shared by every caller of a checkout; a
+  wrapper that needs a per-process maps directory had to share a `cbd.config.json` just for it. The
+  environment wins over the file, an empty value is unset, and the value is held to the config key's
+  guard: not the repository root or a parent of it, which `gc` would prune.
+
 ## 0.1.1 — 2026-11-06
 
 - **A comment or blank-line edit no longer blocks the `binding-read` proof.** A comment edit between

@@ -21,6 +21,7 @@ import { realpath } from './paths.js'
 import { gitRelative } from './paths.js'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { changesSince, commitsSince, headCommit, mergeChanges, type Change } from './changes.js'
+import { envConfig } from './config.js'
 import { moduleScopeUnchangedFiles } from './emit-check.js'
 import { matchesAnyGlob } from './glob.js'
 import {
@@ -605,7 +606,11 @@ const quantilesOf = (values: number[]): Quantiles => ({
 
 const titles = (entries: TestEntry[]): string[] => entries.map((entry) => entry.title)
 
-export function createCbd(config: CbdConfig): Cbd {
+export function createCbd(configured: CbdConfig): Cbd {
+  // `CBD_MAPS_DIR` is a per-process override, so it applies however the config
+  // was built: a file, the CLI's `--config`, or an inline object from a library
+  // caller. The environment wins over the file, as documented on `envConfig`.
+  const config = envConfig(configured)
   // Map keys are the paths a recorded process reported, and Node resolves module
   // URLs through symlinks; canonicalize the root the same way (`/tmp` -> `/private/tmp`).
   const root = realpath(resolve(config.root))
