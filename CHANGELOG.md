@@ -3,7 +3,7 @@
 All packages share a version. Dates are release dates; the working tree is `unreleased`
 until a tag is pushed and the publish workflow runs.
 
-## Unreleased
+## 0.2.0 — 2026-11-20
 
 - **A shard with a record after its end record, or the same test identity twice, is refused.** A
   killed `cbd collect` whose shard path was then appended by a second writer parsed cleanly.
