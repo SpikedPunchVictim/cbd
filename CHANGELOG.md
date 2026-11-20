@@ -19,6 +19,11 @@ until a tag is pushed and the publish workflow runs.
   package's directory, with reason `resolution`. `mode: all` when the map has no evidence under that
   directory, when the only evidence is the `@between` bucket, or when every evidence file is under
   it (the root `package.json`).
+- **`withoutReadTracking` is exported on the adapter seam.** A test harness that globs the tree or
+  stats every spec at import (to check its own registry) was recorded as a read by every test in
+  every shard, so a changed spec selected its whole package: 5,178 of 7,556 tests measured, with the
+  spec's own `test-file` answer buried under it. The utility existed internally; a harness can now
+  wrap that scan in it. It is for tool work, not for a test's own reads.
 - **A directory listing depends on the set of names, not on an entry's contents.** A content edit of
   a file already under a listed directory selected every test that listed it — measured as 5,051
   tests for a fixture JSON whose ten readers were already known, because test discovery lists the

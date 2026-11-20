@@ -831,6 +831,11 @@ per test (their size is variables or reasons times tests, not files times tests)
 
 The boundary is stated rather than implied: a reference captured before install, a native addon,
 reads during test-file import or between tests, and any process the instrument never loaded in.
+A **test harness's own scan** is one such read that a consumer can remove: a test-kit that globs the
+tree to check its registry stats every spec at import, which the tracker sees as a read by every
+test in every shard, so a changed spec selects the whole package. `withoutReadTracking` from
+`@spikedpunch/cbd/adapter` runs a callback with tracking suppressed; wrap the scan in it. It is tool
+work, not a test dependency, and it is the only supported use.
 A **service or child process the collector holds** is no longer in that list: the instrument
 installs the same tracker inside the target, drains the paths with each take, and the collector
 writes them into the test record for the boundary that closes the window, beside the test

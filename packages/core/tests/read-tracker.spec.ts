@@ -29,7 +29,7 @@ import { copyFile, cp, open as openHandle, readdir, readFile, readlink } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
-import { installReadTracking } from '../src/read-tracker.js'
+import { installReadTracking, withoutReadTracking } from '../src/read-tracker.js'
 
 function makeTree(): {
   root: string
@@ -205,6 +205,39 @@ test('copyFile and readlink record the file they read', async () => {
       expectRead(link, 'readlinkSync')
       await readlink(link)
       expectRead(link, 'promises.readlink')
+    } finally {
+      stop()
+    }
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('withoutReadTracking suppresses tool reads and restores after a throw', () => {
+  const tree = makeTree()
+  try {
+    const reads: string[] = []
+    const stop = installReadTracking({
+      noteRead: (path) => reads.push(path),
+      noteReadDir: () => {},
+    })
+    try {
+      esmReadFileSync(tree.file)
+      const before = reads.length
+      withoutReadTracking(() => {
+        esmReadFileSync(tree.file)
+        existsSync(tree.missing)
+        try {
+          withoutReadTracking(() => {
+            throw new Error('nested')
+          })
+        } catch {
+          // the throw must not leave tracking suppressed
+        }
+      })
+      assert.equal(reads.length, before, 'tool work adds no read')
+      esmReadFileSync(tree.file)
+      assert.ok(reads.length > before, 'tracking is restored after the callback')
     } finally {
       stop()
     }

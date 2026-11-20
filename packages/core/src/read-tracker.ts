@@ -60,6 +60,11 @@ let suppressed = 0
  * source may do that after the next test has started. Those reads belong to the
  * tool, not the test; without this they made the next test look like it had read
  * every source the previous window touched.
+ *
+ * Exported on the adapter seam for a consumer's own harness: a test-kit that
+ * globs the tree or stats every spec to check its registry would otherwise be
+ * recorded as a read by every test in every shard, so a changed spec would select
+ * the whole package. Wrap that scan — and only tool work like it — in this.
  */
 export function withoutReadTracking<T>(fn: () => T): T {
   suppressed += 1
