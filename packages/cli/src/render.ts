@@ -70,6 +70,8 @@ function reasonLine(root: string, reason: Reason | ExplainReason): string {
       return `${shown(root, reason.file)} (test file, ${plural(reasonTests(reason), 'test')})`
     case 'read':
       return `${shown(root, reason.file)} (read by ${plural(reasonTests(reason), 'test')})`
+    case 'resolution':
+      return `${shown(root, reason.file)} (resolves what ${plural(reasonTests(reason), 'test')} import)`
     case 'opaque':
       return `${reason.reason} (opaque dependency, ${plural(reasonTests(reason), 'test')})`
     case 'always':

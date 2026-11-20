@@ -92,7 +92,11 @@ export function recordRead(path: string): void {
   active?.noteRead(absolute(path))
 }
 
-/** Declares that the running test listed `dir`; a change to any file under it selects the test. */
+/**
+ * Declares that the running test listed `dir`; an entry added to, removed from,
+ * renamed, copied or retyped under it selects the test. A content edit of an
+ * entry that is already listed is a `recordRead` dependency instead.
+ */
 export function recordDirRead(dir: string): void {
   active?.noteReadDir(absolute(dir))
 }

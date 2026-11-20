@@ -155,6 +155,68 @@ test('rule 1: alwaysAll applies outside include', () => {
   assert.deepEqual(reasonKinds(result), ['all:always-all'])
 })
 
+// --- rule 1b: resolution files (`package.json`) ------------------------------
+const KIT = '/repo/packages/kit'
+const KIT_SRC = `${KIT}/src/index.ts`
+const KIT_JSON = `${KIT}/package.json`
+
+/** A map whose two tests share a shard that loaded the kit package. */
+function kitMap(): CoverageMap {
+  const base = makeMap()
+  return makeMap({
+    files: {
+      ...base.files,
+      [KIT_SRC]: { 'kit@0': { startLine: 1, endLine: 2, tests: [1] } },
+    },
+    load: [[KIT_SRC, '<module>@0', 0, 4]],
+    loadShards: { [KIT_SRC]: [0] },
+    shards: ['s1'],
+    shardTests: [[0, 2]],
+  })
+}
+
+test('rule 1b: a changed package.json selects the package’s importers', () => {
+  const result = select(kitMap(), [change(KIT_JSON)])
+  assert.equal(result.mode, 'subset')
+  // Test 1 touched the package; tests 0 and 2 shared its import phase.
+  assert.deepEqual(result.tests, [0, 1, 2])
+  assert.deepEqual(reasonKinds(result), ['resolution'])
+})
+
+test('rule 1b: a package.json outside include is claimed, not ignored', () => {
+  const result = select(kitMap(), [change(KIT_JSON)], {
+    include: (path) => path.startsWith('/repo/src/'),
+  })
+  assert.equal(result.mode, 'subset')
+  assert.deepEqual(result.ignored, [])
+  assert.deepEqual(result.tests, [0, 1, 2])
+})
+
+test('rule 1b: no evidence under the package directory forces mode: all', () => {
+  const result = select(makeMap(), [change('/repo/packages/other/package.json')])
+  assert.equal(result.mode, 'all')
+  assert.deepEqual(reasonKinds(result), ['all:resolution'])
+})
+
+test('rule 1b: the repository root package.json reaches every test, so it forces mode: all', () => {
+  // Every evidence file is under the directory, which means the map cannot name
+  // a test that exercised only code outside it.
+  const result = select(kitMap(), [change('/repo/package.json')])
+  assert.equal(result.mode, 'all')
+  assert.deepEqual(reasonKinds(result), ['all:resolution'])
+})
+
+test('rule 1b: a between-only package forces mode: all, since that bucket has no owner', () => {
+  const map = makeMap({
+    files: {},
+    load: [],
+    between: [[`${KIT}/src/register.ts`, '<module>@0', 0, 2]],
+  })
+  const result = select(map, [change(KIT_JSON)])
+  assert.equal(result.mode, 'all')
+  assert.deepEqual(reasonKinds(result), ['all:resolution'])
+})
+
 // --- opaque dependencies ----------------------------------------------------
 test('a test that declared an opaque dependency is selected by any in-scope change', () => {
   const map = makeMap({ opaque: { 'spawns a tool': [2] } })
@@ -726,22 +788,48 @@ test('a change to a read file selects the tests that read it', () => {
   assert.deepEqual(result.reasons, [{ kind: 'read', file: DATA, tests: [1] }])
 })
 
-test('a change under a listed directory selects the test that listed it', () => {
+test('an added file under a listed directory selects the test that listed it', () => {
   // A non-code file executes nothing, so the listing is its whole answer.
-  const result = select(makeMap(), [change(`${LISTED}/new.json`, [{ start: 1, end: 1 }])])
+  const result = select(makeMap(), [change(`${LISTED}/new.json`, [{ start: 1, end: 1 }], 'A')])
   assert.deepEqual(result.tests, [2])
   assert.deepEqual(reasonKinds(result), ['read'])
 })
 
+test('a content edit under a listed directory selects the readers, not the lister', () => {
+  const file = `${LISTED}/settings.json`
+  const map = makeMap({ reads: { [file]: [1] } })
+  const result = select(map, [change(file, [{ start: 1, end: 1 }])])
+  assert.equal(result.mode, 'subset')
+  assert.deepEqual(result.tests, [1])
+  assert.deepEqual(reasonKinds(result), ['read'])
+})
+
+test('a content edit with no reader under a listed directory selects nothing', () => {
+  // The set of names did not change, and no test read the contents; the listing is
+  // still an answer, so the file must not escalate as never-seen.
+  const result = select(makeMap(), [change(`${LISTED}/existing.json`, [{ start: 1, end: 1 }])])
+  assert.equal(result.mode, 'subset')
+  assert.deepEqual(result.tests, [])
+  assert.deepEqual(result.reasons, [])
+})
+
+test('a rename under a listed directory selects the test that listed it', () => {
+  const result = select(makeMap(), [change(`${LISTED}/renamed.json`, [], 'R')])
+  assert.deepEqual(result.tests, [2])
+})
+
 test('a change to a dot-dot-named file under a listed directory selects the test that listed it', () => {
-  const result = select(makeMap(), [change(`${LISTED}/..hidden.json`, [{ start: 1, end: 1 }])])
+  const result = select(
+    makeMap(),
+    [change(`${LISTED}/..hidden.json`, [{ start: 1, end: 1 }], 'A')],
+  )
   assert.deepEqual(result.tests, [2])
 })
 
 test('an unknown code file under a listed directory escalates despite the listing', () => {
   // Coverage never saw it, so the recording was incomplete and a listing cannot
   // prove the file unaffected. The read reason is kept.
-  const result = select(makeMap(), [change(`${LISTED}/new.spec.ts`, [{ start: 1, end: 1 }])])
+  const result = select(makeMap(), [change(`${LISTED}/new.spec.ts`, [{ start: 1, end: 1 }], 'A')])
   assert.equal(result.mode, 'all')
   assert.deepEqual(reasonKinds(result), ['read', 'all:unknown-file'])
 })
@@ -1557,7 +1645,7 @@ test('a change to a file in a shared read group selects the group\'s tests, and 
   const data = select(map, [change(DATA, [{ start: 1, end: 1 }])])
   assert.deepEqual(data.tests, [0, 1, 2])
   assert.deepEqual(data.reasons, [{ kind: 'read', file: DATA, tests: [0, 1, 2] }])
-  const listed = select(map, [change(`${LISTED}/new.ts`, [{ start: 1, end: 1 }])])
+  const listed = select(map, [change(`${LISTED}/new.ts`, [{ start: 1, end: 1 }], 'A')])
   const read = listed.reasons.find((reason) => reason.kind === 'read')
   assert.deepEqual(read?.kind === 'read' ? read.tests : [], [0, 2])
 })

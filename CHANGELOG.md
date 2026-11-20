@@ -11,6 +11,22 @@ until a tag is pushed and the publish workflow runs.
   behind an `end` were unchecked, and a repeated `(title, file, ordinal)` merged without a word. Both
   are now `IncompleteShardError`s naming the two-writer cause. `build --partial` still relaxes only a
   missing end record, never an early one.
+- **A changed `package.json` is a resolution input, not an ignored file.** Node's resolver reads
+  `package.json` through its own internals rather than the `node:fs` API the read tracker wraps, so
+  the map has no edge to it, and the file usually sits outside `include`, which reported it as
+  ignored and selected nothing while every importer could fail to load. Selection now claims it
+  before the scope filter and answers with the tests that touched or loaded a file under the
+  package's directory, with reason `resolution`. `mode: all` when the map has no evidence under that
+  directory, when the only evidence is the `@between` bucket, or when every evidence file is under
+  it (the root `package.json`).
+- **A directory listing depends on the set of names, not on an entry's contents.** A content edit of
+  a file already under a listed directory selected every test that listed it — measured as 5,051
+  tests for a fixture JSON whose ten readers were already known, because test discovery lists the
+  fixture tree in every suite. Adding, deleting, renaming, copying or retyping an entry still selects
+  the listers; editing the contents now selects only the tests that read the file, and a spawned scan
+  that reads a directory's contents is a `recordOpaque` declaration, as it already is for a named
+  file. A content edit under a listed directory still counts as answered, so the file does not
+  escalate as never-seen.
 - **`CBD_MAPS_DIR` overrides `mapsDir`.** The config file is shared by every caller of a checkout; a
   wrapper that needs a per-process maps directory had to share a `cbd.config.json` just for it. The
   environment wins over the file, an empty value is unset, and the value is held to the config key's

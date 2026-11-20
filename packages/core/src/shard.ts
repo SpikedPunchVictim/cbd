@@ -190,9 +190,10 @@ export interface ShardTest {
    */
   reads?: string[]
   /**
-   * Directories the test listed. A file added to, removed from, or changed under
-   * one of these selects the test — the dependency-direction check is a directory
-   * listing, not a read of any one file.
+   * Directories the test listed. An entry added to, removed from, renamed, copied
+   * or retyped under one of these selects the test — the dependency-direction
+   * check is the set of names, not a read of any one file. Editing the contents
+   * of an entry that is already listed is a `reads` dependency.
    */
   dirReads?: string[]
   /**

@@ -762,12 +762,13 @@ source changes.
 |---|---|
 | the loaded config file (`cbd.config.json`, or `--config`) changed | `mode: all`, reason `config-changed` — the map was built under the old rules |
 | a changed file matches `alwaysAll` globs (lockfile, `package.json`, test config, `tsconfig*`, migrations — user-configured) | `mode: all`, reason names the file |
+| a changed `package.json` (a resolution file: Node reads it outside the tracked fs API, so the map has no read edge for it) | the tests that touched or loaded a file under its directory — the package's importers — with reason `resolution`; `mode: all` when the map has no evidence under that directory, when its only evidence is the `@between` bucket, or when every evidence file is under it (the root `package.json`). Claimed regardless of `include`, since `exports`/`main` decides what an importer loads |
 | a changed file is touched only by `@load` or `@teardown` (startup code, global setup) | `mode: all` |
 | a changed file is a test file (it defines tests the map knows, or is a helper that statically contains a registration call) | select the tests the map knows in that file and **warn that an added test cannot be named** (`testFilePolicy: 'known'`, the default); `'all'` forces the suite; a new test file the map has never seen → all |
 | a changed file is in the map, and a hunk intersects a mapped function's line range | the tests that touched that function |
 | a changed file is in the map, and a hunk has **any line** outside every function (imports, top-level constants, class field initializers) | every test that touched the file, **plus every test in the process that evaluated the module body** (`@load`/`@teardown`); `mode: all` when the map has no such attribution |
 | a changed function in the map **also executed at load** (its key is in `@load`) | its tests, **plus every test in the process that loaded the module** (`@load` observers); `mode: all` when the map has no such attribution. `@teardown` is excluded: it runs after the tests and cannot feed them |
-| a changed file a test **read**, or a file under a directory a test **listed** | the tests that read or listed it, with reason `read`; composes with the function and test-file rules. A **code file** (`.ts .tsx .js .jsx .mjs .cjs .mts .cts .vue .svelte .astro`) the map never saw is **not** answered by a read: it reaches the never-seen rule below, and the read reason is kept |
+| a changed file a test **read**, or an entry **added, deleted, renamed, copied or retyped** under a directory a test **listed** | the tests that read it or listed the directory, with reason `read`; composes with the function and test-file rules. Editing the **contents** of an entry that is already listed does not reach the lister — that dependency is `reads` (in-process) or `recordOpaque` (a spawned scan), and the listing still counts as an answer so the file does not escalate as never-seen. A **code file** (`.ts .tsx .js .jsx .mjs .cjs .mts .cts .vue .svelte .astro`) the map never saw is **not** answered by a read: it reaches the never-seen rule below, and the read reason is kept |
 | a test declared an **opaque** dependency (`recordOpaque`) and any in-scope file changed | that test is selected, with reason `opaque` |
 | a changed file — or anything under a changed directory — is marked `partial` by an incremental map | `mode: all`, reason `partial` — the evidence could not be carried |
 | a changed file is in the map but no test touched it | nothing selected; reported as `untested` |
@@ -814,9 +815,12 @@ install a read tracker in the test process: the public `node:fs` and `node:fs/pr
 existence and directory-listing calls are wrapped (so are `open` for reading, `copyFile` / `cp` sources
 and `readlink`; a descriptor read is charged at open time), `syncBuiltinESMExports()` makes named ESM imports
 see the wrappers, and each path is charged to the test window open at **call time**. The shard and
-map carry `reads` (file) and `dirReads` (directory); a change to a read file, or to any file under a
-listed directory, selects the readers. Directories are kept even when they do not match `include`,
-because a file under them might.
+map carry `reads` (file) and `dirReads` (directory); a change to a read file selects its readers, and
+so does an entry added, deleted, renamed, copied or retyped under a listed directory. A content edit
+of an entry that is already listed is not a listing change: the set of names is the dependency, and a
+reader of the contents is `reads` (in-process) or `recordOpaque` (a spawned scan, which cbd cannot
+see for a named file either). Directories are kept even when they do not match `include`, because a
+new entry under them might.
 
 A read the adapter could not pin to a spec (a one-process suite's import phase) belongs to every
 test in its shard. The map stores it once, as a `readGroups` entry `{ tests, reads, dirReads }`
@@ -1067,8 +1071,9 @@ export type Reason =
   | { kind: 'file'; file: string; tests: number[] }
   | { kind: 'test-file'; file: string; tests: number[] }
   | { kind: 'read'; file: string; tests: number[] }
+  | { kind: 'resolution'; file: string; tests: number[] }
   | { kind: 'always'; tests: number[] }
-  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'always-unknown' | 'config-changed'; file?: string }
+  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
 ```
 
 ### 8.5 Other queries

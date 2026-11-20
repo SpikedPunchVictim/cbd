@@ -19,7 +19,7 @@
  *   code and always forces `all`. A file reached only by `@between` is a separate
  *   policy knob, because out-of-window activity is common and often harmless.
  */
-import { isAbsolute, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
 import { intersects, type Change, type LineRange } from './changes.js'
 import { testId } from './contract.js'
 import { hashEnvValue } from './env.js'
@@ -37,6 +37,7 @@ export type AllWhy =
   | 'test-file'
   | 'always-unknown'
   | 'config-changed'
+  | 'resolution'
   | 'partial'
   | 'unhealthy'
 
@@ -46,6 +47,8 @@ export type Reason =
   | { kind: 'file'; file: string; tests: number[]; shards?: number }
   | { kind: 'test-file'; file: string; tests: number[] }
   | { kind: 'read'; file: string; tests: number[] }
+  /** Tests that depended on a resolution file (`package.json`) under this path. */
+  | { kind: 'resolution'; file: string; tests: number[] }
   | { kind: 'opaque'; reason: string; tests: number[] }
   | { kind: 'always'; file?: string; tests: number[] }
   | { kind: 'shared-state'; file: string; tests: number[] }
@@ -278,6 +281,7 @@ function uniqueSorted(values: Iterable<number>): number[] {
 const IMPACT: Record<Reason['kind'], number> = {
   function: 0,
   file: 1,
+  resolution: 1,
   read: 2,
   'test-file': 3,
   opaque: 4,
@@ -315,6 +319,21 @@ function orderTests(selected: Set<number>, reasons: Reason[], order?: 'impact'):
 function isUnder(path: string, dir: string): boolean {
   const rel = relative(dir, path)
   return rel !== '' && !(rel === '..' || rel.startsWith(`..${sep}`)) && !isAbsolute(rel)
+}
+
+/**
+ * A file Node's resolver reads without the tracked fs API.
+ *
+ * `package.json` decides which file a bare or subpath specifier loads, and both
+ * `require` and `import` read it through Node's internals rather than `node:fs`,
+ * so the read tracker never records it. An edit to `exports` or `main` can break
+ * every importer while no recorded test has the file as evidence, and the file
+ * usually sits outside `include`, which would report it ignored and select
+ * nothing. Selection therefore claims it before the scope filter and answers with
+ * the package's importers.
+ */
+export function isResolutionFile(path: string): boolean {
+  return basename(path) === 'package.json'
 }
 
 /** Case-folded path equality on the platforms whose filesystems ignore case. */
@@ -555,6 +574,45 @@ export function select(
   }
 
   /**
+   * The tests that depended on a resolution file in `dir`.
+   *
+   * A package's importers are the tests that touched or loaded a file under its
+   * directory: that is what executing the package means. `undefined` means the map
+   * cannot answer and the caller runs everything — no evidence under the directory
+   * at all, a load touch without per-shard attribution, the only evidence in the
+   * between bucket (which has no owner), or every evidence file under the
+   * directory, which is the repository root's `package.json` and reaches a test
+   * that exercised only code outside the map.
+   */
+  const resolutionImporters = (dir: string): number[] | undefined => {
+    const tests = new Set<number>()
+    let evidence = 0
+    let outside = false
+    const note = (file: string): boolean => {
+      if (isUnder(file, dir)) return true
+      outside = true
+      return false
+    }
+    for (const [file, functions] of Object.entries(map.files)) {
+      if (!note(file)) continue
+      evidence += 1
+      for (const entry of Object.values(functions)) {
+        for (const index of entry.tests) tests.add(index)
+      }
+    }
+    for (const ref of [...map.load, ...map.teardown]) {
+      if (!note(ref[0])) continue
+      evidence += 1
+      const observers = loadObservers(ref[0])
+      if (observers === undefined) return undefined
+      for (const index of observers) tests.add(index)
+    }
+    for (const ref of map.between) if (note(ref[0])) return undefined
+    if (evidence === 0 || !outside || tests.size === 0) return undefined
+    return uniqueSorted(tests)
+  }
+
+  /**
    * Select the tests that loaded `path`, plus `extra`.
    *
    * A read answer is not a substitute: the module's exports belong to the
@@ -649,6 +707,10 @@ export function select(
   // tests had changed the config, and skipped their own reasons.
   if (config.configChanged === true) forceAll('config-changed', config.configFile)
 
+  // A rename reports its new path and a synthetic deletion of the old one, so a
+  // `package.json` moved or renamed away reaches rule 1b twice; answer it once.
+  const answeredResolution = new Set<string>()
+
   for (const change of changes) {
     const path = change.path
 
@@ -671,6 +733,32 @@ export function select(
     if (matchesAnyGlob(path, alwaysAll) !== null) {
       unmapped.push(path)
       forceAll('always-all', path)
+      continue
+    }
+
+    // Rule 1b — a resolution file. Node reads it outside the tracked fs API, so the
+    // map cannot record the dependency, and it usually sits outside `include`. Left
+    // to the scope filter, a changed `exports`/`main` would be reported ignored and
+    // select nothing while every importer can fail to load. The package's
+    // importers are its evidence; when there is none the answer is the suite.
+    const resolution =
+      isResolutionFile(path)
+        ? path
+        : change.from !== undefined && isResolutionFile(change.from)
+          ? change.from
+          : undefined
+    if (resolution !== undefined) {
+      if (answeredResolution.has(resolution)) continue
+      answeredResolution.add(resolution)
+      const importers = resolutionImporters(dirname(resolution))
+      if (importers === undefined) {
+        unmapped.push(resolution)
+        forceAll('resolution', resolution)
+      } else {
+        const tests = uniqueSorted([...importers, ...testsReading(map, resolution)])
+        for (const index of tests) selected.add(index)
+        reasons.push({ kind: 'resolution', file: resolution, tests })
+      }
       continue
     }
 
@@ -705,18 +793,32 @@ export function select(
       continue
     }
 
-    // A file the test read or listed. This answers an oracle that executes no
-    // code in the file it checks — a source grep, a dependency scan, a tsc run —
-    // and it composes with the function and test-file rules rather than replacing
-    // them. Any change to the file reaches a reader; a file under a
-    // listed directory reaches the lister.
+    // A file the test read, or a directory listing whose names the change alters.
+    //
+    // A listing depends on the set of entries. Adding, removing, renaming,
+    // copying or retyping one reaches the lister; editing the contents of an entry
+    // that is already listed does not. Content dependence is the `reads` edge,
+    // which the tracker records for in-process read/stat/open, and a tool that
+    // scans a directory out of process belongs to `recordOpaque` — cbd cannot see
+    // that read for a named file either. The listing still counts as an answer for
+    // a content edit, so a file under a listed directory that no test read falls
+    // through to the coverage rules instead of escalating as never-seen.
     const readTests = testsReading(map, path)
-    const dirTests = testsListing(map, path, isUnder)
-    const answeredByRead = readTests.length > 0 || dirTests.length > 0
+    const namesChanged =
+      change.status === 'A' ||
+      change.status === 'D' ||
+      change.status === 'R' ||
+      change.status === 'C' ||
+      change.status === 'T'
+    const listed = testsListing(map, path, isUnder)
+    const dirTests = namesChanged ? listed : []
+    const answeredByRead = readTests.length > 0 || listed.length > 0
     if (answeredByRead) {
       const tests = uniqueSorted([...readTests, ...dirTests])
-      for (const index of tests) selected.add(index)
-      reasons.push({ kind: 'read', file: path, tests })
+      if (tests.length > 0) {
+        for (const index of tests) selected.add(index)
+        reasons.push({ kind: 'read', file: path, tests })
+      }
     }
 
     // Rule 3 — a test file whose tests the registry can name. Under the default

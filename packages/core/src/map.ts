@@ -97,7 +97,11 @@ export interface CoverageMap {
    * field, and selection behaves exactly as it did.
    */
   reads?: Record<string, number[]>
-  /** Directories listed by tests; a change to any file under one selects the lister. */
+  /**
+   * Directories listed by tests; an added, deleted, renamed, copied or retyped
+   * entry under one selects the lister. A content edit of an entry that is
+   * already listed does not — that is a `reads` edge.
+   */
   dirReads?: Record<string, number[]>
   /**
    * Reads shared by a set of tests, stored once.

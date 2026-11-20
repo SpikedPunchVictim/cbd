@@ -864,6 +864,30 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a changed package.json is in scope whatever include says, and its answer is safe', () => {
+    const { repo, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+      repo.write('package.json', '{"name":"fixture"}\n')
+      repo.commit('add a manifest')
+      const root = realpath(repo.root)
+
+      const scoped = createCbd({
+        root: repo.root,
+        select: { include: (path) => path.endsWith('a.ts') },
+      })
+      const { changes, selection } = scoped.select()
+      assert.deepEqual(changes.map((change) => change.path), [join(root, 'package.json')])
+      // The root manifest's directory holds every evidence file, so the map cannot
+      // name a test that depends only on code outside it.
+      assert.equal(selection.mode, 'all')
+      assert.deepEqual(selection.ignored, [])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('select keeps the old path of a file renamed out of include', () => {
     const { repo, cleanup } = prepared()
     try {
@@ -1124,7 +1148,9 @@ test.group('createCbd', () => {
         const result = cbd.explain(file)
         assert.equal(result.seen, false, file)
         assert.equal(result.selection?.mode, 'subset', file)
-        assert.equal(result.selection?.tests, 1, file)
+        // The README was read; rows.json is only under a listed directory, and a
+        // content edit does not change the set of names, so nothing observes it.
+        assert.equal(result.selection?.tests, file === 'docs/README.md' ? 1 : 0, file)
       }
       // A file nothing read is still unknown: select runs all.
       repo.write('docs/unread.md', 'x\n')

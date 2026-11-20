@@ -40,6 +40,7 @@ import {
 } from './map.js'
 import {
   fileDefinesTests,
+  isResolutionFile,
   select as selectCore,
   verify as verifyCore,
   type GroundTruth,
@@ -887,8 +888,12 @@ export function createCbd(configured: CbdConfig): Cbd {
 
       // A rename is judged by both of its paths: `select` also processes the old
       // path as a deletion, so a file moved out of `include` must still reach it.
+      // A resolution file is claimed regardless of `include`: it names the file a
+      // bare specifier loads, and its directory's evidence is what `select`
+      // answers with, so the scope filter must not drop it first.
       const inScope = (path: string): boolean =>
         include(path) ||
+        isResolutionFile(path) ||
         matchesAnyGlob(path, alwaysAll) !== null ||
         matchesAnyGlob(path, claimedByWhen) !== null
       const changes = allChanges.filter(
