@@ -460,7 +460,21 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // passes `only` explicitly is not overridden.
     const selection = options.only === undefined ? readSelectionPlan(process.env) : undefined
     const only = options.only ?? selection?.titles
-    if (only !== undefined) applyTests(config, only)
+    // The caller's own `--tests`: japa has already put it in the config.
+    const asked = config.filters.tests ?? []
+    const allowed = (title: string): boolean => asked.length === 0 || asked.includes(title)
+    if (only !== undefined) {
+      const both = only.filter(allowed)
+      const wholeFiles = (selection?.files.length ?? 0) > 0
+      if (both.length === 0 && only.length > 0 && !wholeFiles) {
+        throw new Error(
+          'cbd: --tests and the selection have no test in common, and an empty filter would ' +
+            'run everything',
+        )
+      }
+      // With whole files still to be read, a title no test has keeps the filter on.
+      applyTests(config, both.length === 0 && wholeFiles ? ['\u0000cbd'] : both)
+    }
     // japa filters by title alone, and a whole file's titles are only known once it
     // has been imported: add them when the run starts, before anything is filtered.
     if (selection !== undefined && selection.files.length > 0) {
@@ -469,7 +483,7 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
         throw new Error('cbd: this japa version does not let a plugin run a whole test file')
       }
       emitter.on('runner:start', () => {
-        refiner.add('tests', titlesIn(runner.suites, selection.files))
+        refiner.add('tests', titlesIn(runner.suites, selection.files).filter(allowed))
       })
     }
     // The titles filter runs after japa has imported every spec file. When the

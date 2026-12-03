@@ -141,6 +141,11 @@
       "type": "string",
       "description": "Directory holding one subdirectory per commit, instead of <stateDir>/maps. An absolute path lets worktrees and review sandboxes share one set of maps."
     },
+    "requireService": {
+      "type": "boolean",
+      "default": false,
+      "description": "cbd collect fails, and builds nothing, when the run records no service shard: the service under test never attached."
+    },
     "granularity": {
       "enum": ["test"],
       "default": "test",

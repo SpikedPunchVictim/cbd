@@ -537,6 +537,20 @@ test.group('cbd plugin', () => {
     })
   })
 
+  // `--tests` and the selection each narrow the run, so together they narrow it
+  // to what both name; dropping either would run tests the caller did not ask for.
+  test('a caller\'s test filter is intersected with the selection', async () => {
+    await withSelection(JSON.stringify({ titles: ['beta', 'gamma'] }), async () => {
+      const config = { filters: { tests: ['alpha', 'beta'] } }
+      const { emitter } = fakeEmitter()
+      await runPlugin({}, { config, emitter })
+      assert.deepEqual(config.filters, { tests: ['beta'] })
+
+      const none = { filters: { tests: ['alpha'] } }
+      await assert.rejects(runPlugin({}, { config: none, emitter }), /no test in common/)
+    })
+  })
+
   test('a malformed selection file is an error, not a full run', async () => {
     await withSelection('{}', async () => {
       const config = { filters: {} }

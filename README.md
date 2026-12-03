@@ -301,6 +301,7 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `unknownPolicyFor` | Per-glob overrides for an unknown file: `[{ "paths": ["tools/**"], "policy": "ignore" }]`. First match wins; a known file is unaffected; an ignored path is named in `selection.ignored`. |
 | `betweenPolicy` | `"all"` (default) or `"ignore"`: what code executed outside any test window means. |
 | `testFiles` | Globs that identify test files. |
+| `requireService` | `true` makes `cbd collect` fail, and build nothing, when no service shard was recorded (also `--require-service`). For suites whose server runs in another process. |
 | `testFilePolicy` | `"known"` (default) selects the tests the map knows a changed test file defines and warns; `"file"` runs every test in that file, including ones the edit added; `"all"` forces the suite. |
 | `maxAgeCommits` | How old a map may be before it is stale. Default 50. |
 | `maxUpdates` / `maxFullAgeCommits` | Limits on a map kept current by partial runs: past this many partial updates, or this many commits since every test last ran in one build, the answer is `all` (reason `chain-expired`). Off by default. |

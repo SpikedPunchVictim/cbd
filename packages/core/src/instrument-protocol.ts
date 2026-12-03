@@ -350,6 +350,19 @@ export function pipeNameFor(dir: string, pid: number): string {
   return `\\\\.\\pipe\\cbd-${tag}-${String(pid)}`
 }
 
+/** Where a socket goes when its directory is too deep for a unix socket path. */
+export const SHORT_SOCKET_PREFIX = '/tmp/cbd-'
+
+/**
+ * The short socket path for an instrument whose `pid-N.sock` would exceed the
+ * platform's limit (104 bytes on macOS, 108 on Linux). As with a Windows pipe,
+ * `pid-N.sock` is then a plain file naming it.
+ */
+export function shortSocketFor(dir: string, pid: number): string {
+  const tag = createHash('sha1').update(resolve(dir)).digest('hex').slice(0, 12)
+  return `${SHORT_SOCKET_PREFIX}${tag}-${String(pid)}.sock`
+}
+
 export type InstrumentOp = 'hello' | 'take' | 'close' | 'ack' | 'correlate' | 'generated'
 
 export type InstrumentRequest =

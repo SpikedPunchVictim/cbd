@@ -5,6 +5,13 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **Suites that test a server in another process.** `cbd collect --require-service` (config
+  `requireService`) fails and builds nothing when no service shard arrives. A `CBD_SOCKET_DIR` too
+  deep for a unix socket path now works: the socket goes under `/tmp` and the directory holds a file
+  naming it. The instrument spaces out its recovery snapshots when writing one is slow. `cbd-japa`
+  intersects a caller's `--tests` with the selection instead of replacing it, and refuses when they
+  share nothing. A script git ignores that was deleted before `build` no longer refuses the build.
+
 - **`testFilePolicy: 'file'` runs every test in a changed test file**, so a test the change added runs
   without paying for the whole suite. The selection lists those files (`selection.files`) and the
   selection file takes a version 3 shape that a title-only reader refuses. Jest, and mocha with

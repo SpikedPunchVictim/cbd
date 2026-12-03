@@ -263,6 +263,37 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a script git ignores and a test deleted does not stop the build', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      repo.write('.gitignore', 'gen/\n.cbd/\n')
+      const preload = join(dirname(dirname(a)), 'gen/preload.js')
+      const record = (): void => {
+        writeShard(
+          repo.root,
+          'run.ndjson',
+          shardText(commit, [{ title: 'adds', file: spec, touches: [ref(preload, 'boot@0', 1, 2)] }]),
+        )
+      }
+      record()
+      rmSync(preload)
+      const cbd = createCbd({ root: repo.root })
+      assert.deepEqual(cbd.build().ignoredCode, [join('gen', 'preload.js')])
+
+      // A missing script git does not ignore could be a real change.
+      const kept = join(dirname(dirname(a)), 'src/gone.js')
+      writeShard(
+        repo.root,
+        'run.ndjson',
+        shardText(commit, [{ title: 'adds', file: spec, touches: [ref(kept, 'boot@0', 1, 2)] }]),
+      )
+      rmSync(kept)
+      assert.throws(() => cbd.build(), /cannot read/)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('testFilePolicy "file" names a changed test file, and not a deleted one', () => {
     const { repo, spec, cleanup } = prepared()
     try {

@@ -87,6 +87,38 @@ test.group('cbd collect', () => {
     }
   })
 
+  // A server that never attached leaves a recording of the tests alone, and a map
+  // of it selects nothing for a change to the server.
+  test('--require-service fails and builds nothing when no service shard arrives', () => {
+    const { root, a, spec, runner, cleanup } = prepared()
+    try {
+      const log = join(root, 'log.ndjson')
+      const without = invoke(
+        root, 'collect', '--no-select', '--require-service',
+        '--', process.execPath, runner, log, a, spec,
+      )
+      assert.equal(without.code, EXIT.error)
+      assert.match(without.err.join('\n'), /no service shard/)
+      assert.equal(existsSync(mapDir(root)), false)
+
+      const served = join(root, '.cbd', 'served.mjs')
+      writeFileSync(
+        served,
+        // The runner exits itself, so the copy has to be made on the way out.
+        "import { copyFileSync } from 'node:fs'\n" +
+          "process.on('exit', () => copyFileSync(process.env.CBD_SHARD, " +
+          "process.env.CBD_SHARD.replace(/ndjson$/, 'service.ndjson')))\n" +
+          "await import('../runner.mjs')\n",
+      )
+      writeFileSync(join(root, 'cbd.config.json'), '{ "requireService": true }')
+      const with_ = invoke(root, 'collect', '--no-select', '--', process.execPath, served, log, a, spec)
+      assert.equal(with_.code, EXIT.ok, with_.err.join('\n'))
+      assert.equal(existsSync(mapDir(root)), true)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('the config granularity reaches the test process, and only "group" is set', () => {
     const plain = prepared()
     try {

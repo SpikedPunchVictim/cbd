@@ -84,6 +84,8 @@ export interface CbdConfig {
    * `cbd collect` forwards it to the recording process in `CBD_GRANULARITY`.
    */
   granularity?: 'test' | 'group'
+  /** `cbd collect` fails, and builds nothing, when the run records no service shard. */
+  requireService?: boolean
 }
 
 export interface BuildOptions {
@@ -383,6 +385,16 @@ export interface Cbd {
   stats(options?: { commit?: string }): StatsResult
   /** Pure: no suite is run, the outcomes are supplied. */
   verify(selection: Selection, changes: Change[], outcomes: GroundTruth): Verification
+}
+
+function gitIgnores(root: string, path: string): boolean {
+  try {
+    git(root, ['check-ignore', '-q', '--', path])
+    return true
+  } catch {
+    // Not ignored, outside the repository, or no repository.
+    return false
+  }
 }
 
 function hasCommit(root: string, commit: string): boolean {
@@ -865,6 +877,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         dirty: dirtyTree(root, stateDir),
         dirtyFiles: dirtyFiles(root, stateDir, mapsDir),
         includeNonGreen: options.includeNonGreen === true,
+        mayBeGone: (path) => gitIgnores(root, path),
         scan: options.scan ?? scanFromEnv(),
         // Reads are dependencies only when a change to them is in this project's
         // question. A shard records every file the process touched — dependencies

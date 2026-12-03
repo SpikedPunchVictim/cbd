@@ -85,7 +85,7 @@ Usage:
   cbd stats   [--commit <sha>] [--root <dir>] [--format json]
   cbd flaky   [--root <dir>] [--format json]
   cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
-              [--target <host:port|ws://url> [--allow-remote]]
+              [--target <host:port|ws://url> [--allow-remote]] [--require-service]
               -- <test command>
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
 
@@ -106,6 +106,8 @@ selection runs nothing instead of handing the runner an empty filter.
 CBD's environment: the adapter attaches over CDP instead of reading a socket
 directory. The target is loopback unless --allow-remote says otherwise; the
 collector lock is checked before anything runs.
+--require-service (config "requireService") fails the run and builds nothing when
+no service shard was written: the service never attached.
 
 gc keeps the newest --keep runs of each kind (default 10) under the state
 directory and removes the rest. It always keeps the map select is using, and
@@ -596,6 +598,7 @@ function runCollect(
     build: parsed.build,
     incremental: parsed.incremental,
     allowRemote: parsed.allowRemote,
+    requireService: parsed.requireService,
     ...(parsed.target === undefined ? {} : { target: parsed.target }),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),
     ...(parsed.shard === undefined ? {} : { shard: parsed.shard }),

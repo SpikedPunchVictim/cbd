@@ -205,9 +205,32 @@ test.group('instrument module', () => {
 
   // A failure to bind must be said out loud: a silent instrument produces a map
   // that looks complete while missing this process's work. The host still runs.
-  test('warns when it cannot serve its socket', () => {
+  test('serves a socket directory too deep for a unix socket path', async () => {
     // Past the platform's unix-socket path limit (104 on macOS, 108 on Linux).
-    const dir = join(tmpdir(), `cbd-long-${'x'.repeat(200)}`)
+    const dir = join(tmpdir(), `cbd-long-${'x'.repeat(120)}`)
+    const service = launchService({ CBD_SOCKET_DIR: dir })
+    try {
+      await service.ready
+      const path = join(dir, `pid-${String(service.proc.pid)}.sock`)
+      await waitForSocket(path)
+      const endpoint = endpointOf(path)
+      const client = await connect(path)
+      assert.equal((await client.request('hello')).ok, true)
+      assert.equal((await client.request('close')).ok, true)
+      client.close()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      assert.deepEqual([existsSync(path), existsSync(endpoint)], [false, false])
+    } finally {
+      service.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }).skip(process.platform === 'win32', 'a named pipe has no path limit')
+
+  test('warns when it cannot serve its socket', () => {
+    // A directory that cannot be made: its parent is a file.
+    const parent = mkdtempSync(join(tmpdir(), 'cbd-blocked-'))
+    writeFileSync(join(parent, 'file'), '')
+    const dir = join(parent, 'file', 'sockets')
     try {
       const result = spawnSync(
         process.execPath,
@@ -225,9 +248,9 @@ test.group('instrument module', () => {
       assert.match(result.stderr, /cannot (serve|open) its socket/)
       assert.match(result.stderr, /records no coverage/)
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(parent, { recursive: true, force: true })
     }
-  }).skip(process.platform === 'win32', 'the failure is the unix-socket path-length limit; a pipe has none')
+  })
 
   test('announces its pid, protocol and role over hello', async () => {
     await withService({}, async (service) => {

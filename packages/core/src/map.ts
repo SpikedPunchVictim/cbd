@@ -280,6 +280,8 @@ export interface MapBuildOptions {
    * under-select — silently. Such a window must not reach the map.
    */
   includeNonGreen?: boolean
+  /** See `ResolveOptions.mayBeGone`. */
+  mayBeGone?: (path: string) => boolean
 }
 
 /**
@@ -1259,6 +1261,7 @@ export function buildMap(shards: ShardInput[], options: MapBuildOptions): Covera
     resolveShard(shard, {
       ...(options.scan === undefined ? {} : { scan: options.scan }),
       cache,
+      ...(options.mayBeGone === undefined ? {} : { mayBeGone: options.mayBeGone }),
     }),
   )
   return mergeShards(resolved, options)

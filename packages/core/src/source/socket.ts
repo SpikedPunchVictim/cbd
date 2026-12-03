@@ -81,12 +81,13 @@
  * stays, because a source opened once cannot read a process that arrived after it.
  */
 import { randomUUID } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import net from 'node:net'
 import { basename, dirname, join } from 'node:path'
 import { DEFAULT_INSPECTOR_TIMEOUT_MS } from './inspector.js'
 import {
+  SHORT_SOCKET_PREFIX,
   INSTRUMENT_PROTOCOL,
   LineSplitter,
   SOCKET_DIR_ENV,
@@ -341,12 +342,23 @@ function buildRequest(
 }
 
 /**
- * What to connect to for a `pid-N.sock` path: the path itself, or on Windows the
- * pipe name the file holds (see `pipeNameFor`). A file that names no pipe is a
- * stale or foreign file and is refused like any other unreachable socket.
+ * What to connect to for a `pid-N.sock` path: the path itself, or, when it is a
+ * plain file, what that file names — a Windows pipe (`pipeNameFor`) or a short
+ * unix socket (`shortSocketFor`). A file naming neither, or a socket another user
+ * owns, is refused like any other unreachable socket.
  */
 export function endpointOf(path: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform !== 'win32') return path
+  if (platform !== 'win32') {
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return path
+    const name = readFileSync(path, 'utf8').trim()
+    const owner = name.startsWith(SHORT_SOCKET_PREFIX)
+      ? lstatSync(name, { throwIfNoEntry: false })?.uid
+      : undefined
+    if (owner === undefined || owner !== process.getuid?.()) {
+      throw new SocketSourceError(`${path} does not name a socket`)
+    }
+    return name
+  }
   const name = readFileSync(path, 'utf8').trim()
   if (!name.startsWith('\\\\.\\pipe\\')) throw new SocketSourceError(`${path} does not name a pipe`)
   return name

@@ -72,6 +72,8 @@ export interface CbdConfigFile {
    * a large single-process suite's recording overhead.
    */
   granularity?: 'test' | 'group'
+  /** `cbd collect` fails, and builds nothing, when the run records no service shard. */
+  requireService?: boolean
 }
 
 export interface LoadedConfig {
@@ -99,6 +101,7 @@ const KEYS = new Set([
   'stateDir',
   'mapsDir',
   'granularity',
+  'requireService',
 ])
 
 export function configPath(root: string): string {
@@ -250,6 +253,7 @@ export function parseConfig(raw: unknown, root: string, path: string = configPat
     ...(file.stateDir === undefined ? {} : { stateDir: file.stateDir as string }),
     ...(file.mapsDir === undefined ? {} : { mapsDir: file.mapsDir as string }),
     ...(file.granularity === undefined ? {} : { granularity: file.granularity as 'test' | 'group' }),
+    ...(file.requireService === undefined ? {} : { requireService: file.requireService as boolean }),
     ...(Object.keys(select).length === 0 ? {} : { select }),
   }
 }
@@ -269,6 +273,9 @@ function checkKnownKeys(file: Record<string, unknown>, path: string): void {
 }
 
 function checkScalars(file: Record<string, unknown>, path: string): void {
+  if (file.requireService !== undefined && typeof file.requireService !== 'boolean') {
+    throw new Error(`cbd: ${path} "requireService" must be a boolean`)
+  }
   if (file.granularity !== undefined && file.granularity !== 'test' && file.granularity !== 'group') {
     throw new Error(`cbd: ${path} "granularity" must be "test" or "group"`)
   }

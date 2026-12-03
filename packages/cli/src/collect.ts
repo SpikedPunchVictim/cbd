@@ -75,6 +75,8 @@ export interface CollectOptions {
   target?: string
   /** `--allow-remote`: the target is not loopback, and that is intended. */
   allowRemote: boolean
+  /** Fail, and build nothing, when the run wrote no service shard. */
+  requireService?: boolean
   out(line: string): void
   err(line: string): void
 }
@@ -384,6 +386,14 @@ export function collect(options: CollectOptions): number {
     }
 
     const status = result.status ?? EXIT.error
+    const required = options.requireService === true || options.config.requireService === true
+    if (required && status === 0 && !written.some((path) => path.endsWith('.service.ndjson'))) {
+      err(
+        'cbd: no service shard was recorded, so the service was never attached; no map was ' +
+          'built. Check that it starts with the instrument and the same CBD_SOCKET_DIR.',
+      )
+      return EXIT.error
+    }
     // A failed run is an incomplete recording: the tests that failed are not in
     // the shard as passing, so a map built from it would stop selecting them. The
     // previous map, if any, is the better answer.

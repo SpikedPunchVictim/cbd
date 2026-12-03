@@ -116,6 +116,11 @@ export interface ResolveOptions {
   scan?: ScanOptions
   /** Shared across shards so a generated file is read and indexed once per build. */
   cache?: FileCache
+  /**
+   * Whether a script that is gone may be left unresolved instead of refusing the
+   * shard: true for one git ignores, which no diff could name anyway.
+   */
+  mayBeGone?: (path: string) => boolean
 }
 
 /**
@@ -322,6 +327,16 @@ function identitiesFor(
   relocate: (file: string) => string,
 ): Map<string, Identity> {
   const empty = new Map<string, Identity>()
+  if (!existsSync(path) && options.mayBeGone?.(path) === true) {
+    // Keep which tests ran it, under coordinates nothing can match: the build
+    // marks tests that ran ignored code as selected on every change.
+    return new Map(
+      functions.map((fn, index) => [
+        rangeKey(fn.start, fn.end),
+        { file: path, key: `${fn.name || '<gone>'}@${String(index)}`, startLine: 1, endLine: 1 },
+      ]),
+    )
+  }
   verifyScript(script, path)
 
   // Resolve against the stable path, not the URL the shard names: a lane's copy is
