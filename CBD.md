@@ -1111,7 +1111,7 @@ export type Reason =
   | { kind: 'read'; file: string; tests: number[] }
   | { kind: 'resolution'; file: string; tests: number[] }
   | { kind: 'always'; tests: number[] }
-  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'chain-expired' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
+  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'chain-expired' | 'always-unknown' | 'config-changed' | 'resolution' | 'nothing-to-name'; file?: string }
 ```
 
 ### 8.5 Other queries

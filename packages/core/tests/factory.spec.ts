@@ -463,6 +463,29 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a whole file with no test to name runs everything', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      repo.write('src/b.ts', 'export function sub(a, b) {\n  return a - b;\n}\n')
+      const head = repo.commit('b')
+      const cut = join(dirname(spec), 'cut.spec.ts')
+      repo.write(relative(realpath(repo.root), cut), '// spec\n')
+      assert.notEqual(head, commit)
+      writeShard(repo.root, 'run.ndjson', shardText(head, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }]))
+      const skipped = shardText(head, [{ title: 'later', file: cut, touches: [] }], { end: false })
+      writeShard(repo.root, 'cut.ndjson', skipped.replace('"status":"passed"', '"status":"skipped"'))
+      const cbd = createCbd({ root: repo.root, select: { unknownPolicy: 'ignore' } })
+      cbd.build({ partial: true })
+      // A change no test depends on: nothing selects a test by name.
+      const note = join(dirname(a), 'notes.txt')
+      const changes = [{ path: note, status: 'A' as const, hunks: [], newHunks: [], insertions: [] }]
+      const { selection } = cbd.select({ commit: head, changes })
+      assert.equal(selection.mode, 'all', JSON.stringify(selection))
+    } finally {
+      cleanup()
+    }
+  })
+
   test('refresh adds the tests recorded longest ago, and owes nothing for them', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

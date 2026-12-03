@@ -103,6 +103,9 @@ export function summaryLines(result: SelectResult): string[] {
   for (const reason of result.selection.reasons) {
     counts.set(reason.kind, (counts.get(reason.kind) ?? 0) + 1)
   }
+  // Owed tests are in the subset without a reason of their own.
+  const owed = result.selection.owed?.length ?? 0
+  if (owed > 0) counts.set('owed', owed)
   const reasons =
     [...counts.entries()]
       .sort(([a], [b]) => a.localeCompare(b))

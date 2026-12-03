@@ -7,6 +7,7 @@
  * code a script branches on come from the same selection. A stubbed factory would
  * leave the wiring between them untested.
  */
+import { summaryLines } from '../src/render.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { spawnSync } from 'node:child_process'
@@ -355,6 +356,16 @@ test.group('cbd select', () => {
     } finally {
       cleanup()
     }
+  })
+
+  test('--format summary counts owed tests as a reason', () => {
+    const lines = summaryLines({
+      selection: { mode: 'subset', reasons: [], owed: [{ title: 'fails', file: null }], warnings: [], ignored: [] },
+      selected: [{}],
+      map: { commit: 'a'.repeat(40), distance: 0, dirty: false, tests: 2 },
+      estimate: { known: false },
+    } as unknown as Parameters<typeof summaryLines>[0])
+    assert.equal(lines[2], 'reasons: owed 1')
   })
 
   test('--format summary answers in a few lines', () => {

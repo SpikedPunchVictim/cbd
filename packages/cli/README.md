@@ -102,7 +102,8 @@ esac
 - `selection.warningDetails` — `{ code, message, path? }` for each warning. Codes are stable:
   `changed-test-file`, `ignored-by-policy`, `unknown-always-select`, `dirty-map`, `old-map`,
   `chain-expired`, `stale-policy`, `emit-check-skipped`. `--strict --allow <code>` (repeatable) keeps
-  the subset when every warning has an allowed code.
+  the subset when every warning has an allowed code. `stale-policy` and `emit-check-skipped` are
+  advisory: `--strict` does not escalate on them.
 - `selection.paths` — one `{ path, disposition }` for every changed path (a rename is both):
   `selected` (with `tests`, the number this path selected), `untested`, `unmapped`, `unchanged` (the
   runtime module scope did not change), `ignored` (`why`: `include` or `unknownPolicyFor`) or `all`

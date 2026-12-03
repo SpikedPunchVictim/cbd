@@ -48,6 +48,8 @@ export type AllWhy =
   | 'partial'
   | 'unhealthy'
   | 'chain-expired'
+  /** Only whole files with no mapped test were selected: no runner filter says that. */
+  | 'nothing-to-name'
 
 export type Reason =
   | { kind: 'function'; file: string; fn: string; tests: number[] }
@@ -1300,6 +1302,10 @@ export function select(
       reasons.push({ kind: 'refresh', tests: oldest })
     }
   }
+
+  // A runner is narrowed by test names. Whole files alone give it none, and an empty
+  // filter reads as "run nothing" to some callers.
+  if (!forced && whole.size > 0 && selected.size === 0) forceAll('nothing-to-name')
 
   return {
     mode: forced ? 'all' : 'subset',

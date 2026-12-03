@@ -5,6 +5,10 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- A selection of only whole files with no mapped test now answers `all` (`nothing-to-name`); no
+  runner filter can express it, and `collect` read it as nothing to run.
+- `select --format summary` counts owed tests among its reasons.
+
 - A recording never empties another process's shard of the same commit; it writes beside it. Before,
   `mocha a && mocha b` (or two Vitest projects running one file) kept only the last one's tests.
 - `collect --no-select` and `begin --no-select` no longer discard the earlier map: a command that
