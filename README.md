@@ -113,7 +113,8 @@ write it outside the repository or under the state directory, or the next `selec
 untracked change. `--format summary` prints the answer in a
 few lines for an agent. `reaches --batch` takes a JSON array of `{file, lines}` or `{file, find}` rows
 with optional `killers`, and answers what reaches each row — the query a mutation tool asks before a
-slow run. `build --incremental` carries the tests a select-mode recording did not run forward from
+slow run. It reports coverage, not selection: `select` also runs tests for files they read, for code
+loaded at import and for tests whose code no diff can show. `build --incremental` carries the tests a select-mode recording did not run forward from
 the previous map, and marks any file it could not carry so a later change there runs everything.
 
 ### Library use
@@ -303,10 +304,10 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `unknownPolicyFor` | Per-glob overrides for an unknown file: `[{ "paths": ["tools/**"], "policy": "ignore" }]`. First match wins; a known file is unaffected; an ignored path is named in `selection.ignored`. |
 | `betweenPolicy` | `"all"` (default) or `"ignore"`: what code executed outside any test window means. |
 | `testFiles` | Globs that identify test files. |
-| `requireClean` | `true` makes `cbd build` refuse, naming the files, when the map would describe uncommitted changes. For a `mapsDir` shared between worktrees. |
+| `requireClean` | `true` makes `cbd build` refuse, naming the files, when the map would describe uncommitted changes. Every modified or untracked file under the root counts, whatever `include` says. For a `mapsDir` shared between worktrees. |
 | `requireService` | `true` makes `cbd collect` fail, and build nothing, when no service shard was recorded (also `--require-service`). For suites whose server runs in another process. |
 | `testFilePolicy` | `"known"` (default) selects the tests the map knows a changed test file defines and warns; `"file"` runs every test in that file, including ones the edit added; `"all"` forces the suite. Under `"known"` an added test is owed after an incremental build and runs in the next selection. `node:test` cannot report it, so use `"file"` there. |
-| `maxAgeCommits` | How old a map may be before it is stale. Default 50. |
+| `maxAgeCommits` | How many commits old a map may be before it is stale: `select` warns, or answers `all` with `strict`. Not set by default. |
 | `refresh` | Add this many tests with the oldest evidence to each selection that an in-scope change makes (reason `refresh`). A map of *T* tests kept by partial runs then has every test re-recorded within about *T* / `refresh` updates. It does not reset `maxUpdates`. Off by default. |
 | `maxUpdates` / `maxFullAgeCommits` | Limits on a map kept current by partial runs: past this many partial updates, or this many commits since every test last ran in one build, the answer is `all` (reason `chain-expired`). Off by default. |
 | `strict` | `true` makes a stale or dirty map force a full run instead of warning. |
@@ -353,7 +354,7 @@ spawns, then builds the map.
 
 ```sh
 cbd --version
-cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]]
+cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full]
 cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commit <sha>]
             [--patch <file.diff> | --change <path>:<start>[-<end>]]
             [--emit-selection <path>] [--format text|json|summary]

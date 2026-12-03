@@ -12,7 +12,7 @@ pnpm add -D @spikedpunch/cbd-cli @spikedpunch/cbd
 
 ```sh
 cbd --version
-cbd build   [--commit <sha>] [--partial] [--root <dir>] [--format json]
+cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>] [--format json]
 cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--split <i>/<n> [--split-key <key>]] [--commit <sha>]
 cbd explain <file>[:<line>] [--root <dir>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
@@ -136,6 +136,16 @@ the key from one `cbd select --split 1/<n>` before the jobs start (it is on stde
 exits `1` and writes no selection. A share can be empty (exit `0`, no selection
 file): skip the run. An `all` answer is not split, so every job runs everything. `selection.reasons`
 and `selection.paths` still describe the whole selection. Build one map from all the jobs' shards.
+
+#### One selection file per suite
+
+```sh
+pnpm exec cbd select --emit-selection-dir .cbd/suites --suite api=tests/api/** --suite web=tests/web/**
+```
+
+Writes `<name>.json` for each suite whose globs match a selected test file, and `_other.json` for
+selected tests no suite claims, so together they are the whole answer. A suite with nothing selected
+gets no file: skip it. Exit `3` means run everything, and then no file is written.
 
 ### `cbd explain` and `cbd reaches`
 
