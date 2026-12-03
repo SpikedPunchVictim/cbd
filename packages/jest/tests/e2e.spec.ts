@@ -209,3 +209,36 @@ test('a selection that matches a test passes the guard', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a file the selection names whole runs every test in it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-whole-'))
+  try {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CBD_SHARD: join(dir, 'run.ndjson'),
+      CBD_COMMIT: 'jest-e2e',
+      CBD_SELECTION: join(dir, 'selection.json'),
+    }
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    const whole = realpath(join(packageRoot, 'fixture', 'tests', 'b.test.js'))
+    writeFileSync(
+      env.CBD_SELECTION!,
+      JSON.stringify({ version: 3, selected: [{ title: 'outer > passes', file: 'a' }], files: [whole] }),
+    )
+    const result = spawnSync(process.execPath, [jest, '--config', config, '--runInBand'], {
+      cwd: packageRoot,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const titles = shardsIn(dir).flatMap((shard) =>
+      recordsIn(shard)
+        .filter((record) => record.type === 'test' && record.status !== 'skipped')
+        .map((record) => (record as { title: string }).title),
+    )
+    assert.deepEqual(titles.sort(), ['outer > passes', 'second file'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

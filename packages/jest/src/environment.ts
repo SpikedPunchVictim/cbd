@@ -17,7 +17,7 @@
  *   test_done   -> a window closes with the status from the test object
  *   (teardown)  -> the footer
  */
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { TestEnvironment } from 'jest-environment-node'
 import { shardPathFor, statusOf, titleOf, type JestTestLike } from './identity.js'
@@ -77,6 +77,7 @@ class CbdEnvironment extends TestEnvironment {
   #opened = new WeakSet<object>()
   #open = 0
   #refused = false
+  #whole: boolean
   /** `--bail` never starts the suites after a failing one, which then have no shard. */
   #bail: boolean
   #failed = false
@@ -84,6 +85,7 @@ class CbdEnvironment extends TestEnvironment {
   constructor(config: unknown, context: JestContextLike) {
     super(config as never, context as never)
     this.#file = absolute(context?.testPath ?? null)
+    this.#whole = selectedWhole(this.#file)
     this.#bail = ((config as { globalConfig?: { bail?: number } })?.globalConfig?.bail ?? 0) > 0
   }
 
@@ -148,8 +150,11 @@ class CbdEnvironment extends TestEnvironment {
 
   override async handleTestEvent(
     event: { name: string; test?: JestTestLike },
-    state?: { rootDescribeBlock?: JestBlockLike },
+    state?: { rootDescribeBlock?: JestBlockLike; testNamePattern?: RegExp | null },
   ): Promise<void> {
+    // The selection wants this file whole, tests it has never seen included, and
+    // `withCbd`'s name pattern would filter them. Recording or not.
+    if (event.name === 'run_start' && state && this.#whole) state.testNamePattern = null
     const recorder = this.#recorder
     if (recorder === null) return
     // Every test of the file is known by now, skipped and filtered ones included.
@@ -223,6 +228,14 @@ function absolute(file: string | null): string | null {
   } catch {
     return file
   }
+}
+
+/** Whether `CBD_SELECTION` names this test file to be run whole. */
+function selectedWhole(file: string | null): boolean {
+  const path = process.env.CBD_SELECTION
+  if (file === null || path === undefined || path === '') return false
+  const { files } = JSON.parse(readFileSync(path, 'utf8')) as { files?: string[] }
+  return files?.some((named) => absolute(named) === file) ?? false
 }
 
 export = CbdEnvironment

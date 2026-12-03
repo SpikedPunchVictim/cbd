@@ -52,6 +52,33 @@ test('a title containing " > " admits every reading', () => {
   )
 })
 
+test('whole files keep the pattern only when this environment is sure to run them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-docblock-'))
+  const other = join(dir, 'dom.test.js')
+  writeFileSync(other, '/** @jest-environment jsdom */\n')
+  const own = { testEnvironment: '@spikedpunch/cbd-jest/environment' }
+  const pattern = (files: string[], config: Record<string, unknown>): string | undefined => {
+    let found: string | undefined
+    withSelection(JSON.stringify({ version: 3, selected: [], files }), (path) => {
+      found = selectionPattern(path, config)
+    })
+    return found
+  }
+  try {
+    const plain = join(dir, 'plain.test.js')
+    writeFileSync(plain, '')
+    assert.equal(pattern([plain], own), '(?!)')
+    assert.equal(pattern([other], own), undefined)
+    assert.equal(pattern([plain], {}), undefined)
+    assert.equal(pattern([plain], { testEnvironment: 'node' }), undefined)
+    assert.equal(pattern([plain], { ...own, projects: [] }), undefined)
+    assert.equal(pattern([plain], { ...own, testRunner: 'jest-jasmine2' }), undefined)
+    assert.equal(pattern([join(dir, 'gone.test.js')], own), undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('a selection naming whole files applies no pattern, so nothing in them is skipped', () => {
   withSelection(
     JSON.stringify({ version: 3, selected: [{ id: 'a::b', file: 'a', title: 'b' }], files: ['a'] }),

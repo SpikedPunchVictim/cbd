@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **Jest:** a selection that names whole test files now runs those files whole and the rest by name,
+  instead of the entire suite.
+
 - **`cbd select --split <i>/<n>`** gives each CI job its share of a subset, balanced by recorded
   duration.
 

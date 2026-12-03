@@ -27,6 +27,10 @@ module.exports = withCbd({
 - `testEnvironment` records windows (one environment and one shard per test file).
 - `withCbd` applies `CBD_SELECTION` as an anchored `testNamePattern`. Without it, recording still
   works but the run is not narrowed. Without `CBD_SELECTION` the config is returned unchanged.
+- A selection can name whole test files (`testFilePolicy: 'file'`, or a file recorded only partway).
+  Jest's pattern cannot name a file, so the environment lifts it inside those files. That needs
+  `testEnvironment` set to this package's environment in the config `withCbd` wraps, no `projects`,
+  no `--env` override and no `@jest-environment` comment in those files; otherwise every test runs.
 
 Both can live in a committed config: with `CBD_SHARD` and `CBD_SELECTION` unset they are inert.
 

@@ -12,27 +12,69 @@
  * spaces, so each part is escaped and the separator becomes `\\s+`.
  */
 import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { titlePartReadings } from '@spikedpunch/cbd/adapter'
 
 const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g
 
 const escapePart = (part: string): string => part.replace(REGEX_SPECIALS, '\\$&')
 
+const OWN_ENVIRONMENT = '@spikedpunch/cbd-jest/environment'
+
+/** Command-line flags that put something else in the environment's or runner's place. */
+const OVERRIDES = /^--(env|testEnvironment|testRunner|projects)(=|$)/
+
+/**
+ * Whether the CBD environment is certain to run each of these files, so that it can
+ * lift the name pattern inside them. A file run by anything else would have its
+ * unlisted tests filtered out, so any doubt is a no.
+ */
+function environmentRuns(config: Record<string, unknown>, files: readonly unknown[]): boolean {
+  const { testEnvironment, testRunner, projects, rootDir } = config
+  if (projects !== undefined) return false
+  if (testRunner !== undefined && !String(testRunner).includes('circus')) return false
+  if (process.argv.some((arg) => OVERRIDES.test(arg))) return false
+  if (typeof testEnvironment !== 'string') return false
+  if (testEnvironment !== OWN_ENVIRONMENT) {
+    const base = typeof rootDir === 'string' ? rootDir : process.cwd()
+    const named = resolve(base, testEnvironment.replace('<rootDir>', base))
+    // Jest loads this as CommonJS; only there is the sibling environment known.
+    if (typeof __dirname !== 'string' || named !== join(__dirname, 'environment.cjs')) return false
+  }
+  return files.every((file) => {
+    try {
+      // A docblock picks another environment for one file.
+      return typeof file === 'string' && !readFileSync(file, 'utf8').includes('@jest-environment')
+    } catch {
+      return false
+    }
+  })
+}
+
 /** The `testNamePattern` for `CBD_SELECTION`, or `undefined` when no selection is set. */
-export function selectionPattern(path: string | undefined = process.env.CBD_SELECTION): string | undefined {
+export function selectionPattern(
+  path: string | undefined = process.env.CBD_SELECTION,
+  config: Record<string, unknown> = {},
+): string | undefined {
   if (path === undefined || path === '') return undefined
   const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
     version?: unknown
     titles?: unknown
     tests?: unknown
+    selected?: unknown
+    files?: unknown
   }
-  // Version 3 names whole test files, and `testNamePattern` sees names, not files:
-  // no pattern can run an unknown test of one file, so everything runs.
+  // Version 3 also names whole test files, and `testNamePattern` sees names, not
+  // files. The environment lifts it inside those files; without it, everything runs.
   if (parsed.version === 3) {
-    process.stderr.write(
-      'cbd: the selection names whole test files, which Jest cannot filter by; running every test.\n',
-    )
-    return undefined
+    if (!Array.isArray(parsed.files) || !environmentRuns(config, parsed.files)) {
+      process.stderr.write(
+        'cbd: the selection names whole test files, which Jest can only run whole under ' +
+          `testEnvironment "${OWN_ENVIRONMENT}"; running every test.\n`,
+      )
+      return undefined
+    }
+    parsed.tests = parsed.selected
   }
   // The CLI's `--emit-selection` and `cbd collect` write v2; the older reader
   // accepted only v1, so every subset bridge into Jest aborted.
@@ -51,6 +93,8 @@ export function selectionPattern(path: string | undefined = process.env.CBD_SELE
     )
   }
   if (titles.length === 0) {
+    // Only whole files: no name is selected anywhere else.
+    if (parsed.version === 3) return '(?!)'
     throw new Error('cbd: the selection is empty; run without CBD_SELECTION rather than nothing')
   }
   // Anchored: Jest's pattern is unanchored, and `Should throw an error` would
@@ -80,7 +124,7 @@ export function selectionPattern(path: string | undefined = process.env.CBD_SELE
 export function withCbd<T extends Record<string, unknown>>(
   config: T,
 ): T & { testNamePattern?: string; reporters?: unknown[] } {
-  const pattern = selectionPattern()
+  const pattern = selectionPattern(process.env.CBD_SELECTION, config)
   if (pattern === undefined) return config
   // The reporter fails a selection that ran nothing; the project's own reporters stay.
   const reporters = Array.isArray(config.reporters) ? config.reporters : ['default']
