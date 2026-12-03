@@ -237,6 +237,8 @@ a suite run from compiled output is the output. `update` stops before running an
 
 If only some selected tests are in no suite, they are listed as not run and stay owed.
 
+A suite whose spec files were all deleted is not run, so its runner does not fail for want of a test.
+
 `--allow-failures` and `--require-selected` mean what they do for `finish`. When no map is built
 because a command failed, the session stays: rerun that suite with `cbd run --label <name>` (the
 suite's name, with punctuation written as `-`), then `cbd finish`. When nothing is selected, nothing

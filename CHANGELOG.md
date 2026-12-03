@@ -12,6 +12,7 @@ until a tag is pushed and the publish workflow runs.
 
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
+- `--require-selected` failed `collect` and `finish` for the tests of a deleted spec file.
 - `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
 - A test file added or moved since the earlier map, that no command loaded, was left out of the new
   map and **missed** from then on: a suite missing from the commands, or a command cut short after a

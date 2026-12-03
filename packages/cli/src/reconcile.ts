@@ -2,8 +2,10 @@
  * What was selected set against what the shards say ran. A runner that filtered
  * out a selected test still exits 0, so only the shards can tell.
  */
-import { readFileSync } from 'node:fs'
-import { parseShard } from '@spikedpunch/cbd/adapter'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { changesSince } from '@spikedpunch/cbd'
+import { parseShard, realpath } from '@spikedpunch/cbd/adapter'
 import { shown } from './render.js'
 
 export interface TestName {
@@ -25,10 +27,23 @@ const WHY: Record<NotRun['why'], string> = {
   'not-run': 'did not run',
 }
 
+/** Files the diff since `base` deleted or moved away, absolute. */
+export function deletedSince(root: string, base: string | undefined): Set<string> {
+  if (base === undefined) return new Set()
+  const top = realpath(root)
+  return new Set(
+    changesSince({ root: top, since: base })
+      .flatMap((change) => (change.status === 'D' ? [change.path] : (change.from ?? [])))
+      .map((path) => resolve(top, path))
+      .filter((path) => !existsSync(path)),
+  )
+}
+
 export function reconcile(
   selected: readonly TestName[],
   wholeFiles: readonly string[],
   shards: readonly string[],
+  deleted: ReadonlySet<string> = new Set(),
 ): { failed: TestName[]; notRun: NotRun[] } {
   const ran: TestName[] = []
   const skipped: TestName[] = []
@@ -66,6 +81,7 @@ export function reconcile(
   const why = (test: TestName): NotRun['why'] => {
     if (skippedKeys.has(key(test))) return 'skipped'
     if (test.file === null) return 'not-run'
+    if (deleted.has(test.file)) return 'not-declared'
     if (declared.get(test.file)?.has(test.title) === false) return 'not-declared'
     return files.has(test.file) ? 'not-run' : 'file-not-run'
   }
@@ -78,7 +94,7 @@ export function reconcile(
         )
         .map(({ file, title }) => ({ file, title, why: why({ file, title }) })),
       ...wholeFiles
-        .filter((file) => !files.has(file))
+        .filter((file) => !files.has(file) && !deleted.has(file))
         .map((file) => ({ file, why: 'file-not-run' as const })),
     ],
   }

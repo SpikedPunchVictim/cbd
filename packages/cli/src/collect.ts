@@ -48,7 +48,7 @@ import {
   type Cbd,
   type CbdConfig,
 } from '@spikedpunch/cbd'
-import { notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
+import { deletedSince, notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
 import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
 import { plural, shown, unrunLines } from './render.js'
@@ -412,7 +412,12 @@ export function collect(options: CollectOptions): number {
     const status = result.status ?? EXIT.error
     let missing = 0
     if (plan.titles !== undefined) {
-      const { notRun } = reconcile(plan.selected ?? [], plan.files ?? [], written)
+      const { notRun } = reconcile(
+        plan.selected ?? [],
+        plan.files ?? [],
+        written,
+        deletedSince(options.root, plan.base),
+      )
       for (const test of notRun) out(notRunLine(options.root, test))
       missing = unexplained(notRun).length
     }

@@ -7,7 +7,7 @@
  * so commands may run in parallel, and `finish` builds only from the shards
  * those records name: a shard from anywhere else cannot join.
  */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import {
@@ -23,7 +23,7 @@ import { dirtyFiles } from '@spikedpunch/cbd/adapter'
 import { suiteLabel } from './args.js'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
-import { notRunLine, reconcile, recordedFailure, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
+import { deletedSince, notRunLine, reconcile, recordedFailure, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
 import { plural, shown, unrunLines } from './render.js'
 
 interface Session {
@@ -199,7 +199,15 @@ export function finish(
   const { session, dir } = load(options)
   checkHead(options, session)
   const runs = records(dir).map((entry) => entry.record)
-  if (runs.length === 0 && !nothingSelected(session)) {
+  const deleted = deletedSince(options.root, session.base)
+  // Nothing left to run: everything the selection named is gone.
+  const onlyDeleted =
+    session.selected !== undefined &&
+    !nothingSelected(session) &&
+    [...session.selected.tests.map((test) => test.file), ...session.selected.files].every(
+      (file) => file !== null && deleted.has(file),
+    )
+  if (runs.length === 0 && !nothingSelected(session) && !onlyDeleted) {
     throw new Error('cbd: no command was run in this session; use "cbd run -- <command>"')
   }
 
@@ -237,6 +245,7 @@ export function finish(
     session.selected?.tests ?? [],
     session.selected?.files ?? [],
     shards,
+    deleted,
   )
   result.failed = failed
   result.notRun = notRun
@@ -274,7 +283,10 @@ export function finish(
       ...unrunLines(built, options.root),
     )
   }
-  if (runs.length === 0) lines.push('nothing to build: 0 tests were selected')
+  if (runs.length === 0) {
+    const why = onlyDeleted ? 'every selected test was deleted' : '0 tests were selected'
+    lines.push(`nothing to build: ${why}`)
+  }
   if (options.build) rmSync(sessionDir(options), { recursive: true, force: true })
   const short =
     options.requireSelected === true &&
@@ -329,15 +341,26 @@ export function update(
     matchesAnyGlob(within(file), suite.globs) !== null
   const claimed = (file: string): boolean => suites.some((suite) => claims(suite, file))
 
+  const gone = deletedSince(root, session.base)
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
+    .split('\0')
+    .filter((file) => file !== '' && existsSync(join(root, file)))
+  // Its specs deleted and none left: the runner would fail for want of a test.
+  const emptied = (suite: Suite): boolean =>
+    [...gone].some((file) => claims(suite, file)) &&
+    !tracked.some((file) => claims(suite, join(root, file)))
+
   let due = suites
   if (session.selected !== undefined) {
     const { tests, files } = session.selected
-    const named = [...tests.map((test) => test.file), ...files]
+    const named = [...tests.map((test) => test.file), ...files].filter(
+      (file) => file === null || !gone.has(file),
+    )
     // A test with no file could be any suite's.
     if (!named.includes(null)) {
       due = suites.filter((suite) => named.some((file) => file !== null && claims(suite, file)))
     }
-    if (due.length === 0 && !nothingSelected(session)) {
+    if (due.length === 0 && named.length > 0) {
       const lost = [...new Set(named.flatMap((file) => (file === null ? [] : within(file))))]
       throw new Error(`cbd: none of the selected tests is in a suite: ${lost.join(', ')}`)
     }
@@ -361,7 +384,7 @@ export function update(
     }
   }
 
-  for (const suite of due) {
+  for (const suite of due.filter((suite) => !emptied(suite))) {
     // A failure does not stop the others: `finish` judges them all together.
     runInSession({
       ...own,

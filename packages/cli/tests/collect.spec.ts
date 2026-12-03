@@ -1426,6 +1426,24 @@ test.group('cbd update', () => {
     }
   })
 
+  // A runner given a suite with no spec left exits 1, which would block every later update.
+  test('does not run a suite whose specs were all deleted, nor call its tests unexplained', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root } = fixture
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      rmSync(fixture.spec)
+      repo.commit('delete the spec')
+      for (const table of [suites, ['--suite', 'other=elsewhere/**']]) {
+        const done = update(fixture, [...table, '--require-selected'], '1')
+        assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+        assert.deepEqual(ran(done.out), [])
+      }
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
   test('refuses before running: a dirty tree, tests in no suite, a command without {suite}', () => {
     const fixture = prepared()
     try {
