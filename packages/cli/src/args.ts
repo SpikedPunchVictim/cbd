@@ -71,6 +71,8 @@ export interface ParsedArgs {
   incremental: boolean
   /** `build`: use these shards alone, even if the run looks incomplete. */
   full: boolean
+  /** `select`: which share of the subset to answer with, from 1. */
+  split?: { index: number; total: number }
   /** `select`: a second map commit to compare `--commit`'s choice with. */
   against?: string
   /** `select`: warning codes `--strict` accepts. */
@@ -145,6 +147,7 @@ const VALUE_FLAGS = new Set([
   'label',
   'allow',
   'against',
+  'split',
 ])
 
 /** Flags that may be given more than once; each value is kept. */
@@ -172,7 +175,7 @@ const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
   build: ['commit', 'partial', 'incremental', 'full', 'base'],
-  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against'],
+  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against', 'split'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit', 'selections'],
@@ -525,10 +528,17 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   if (against !== undefined) {
     if (!flags.has('commit')) throw new UsageError('--against needs --commit <sha>')
     // Line numbers in a patch belong to one map; the two maps may differ.
-    const refused = ['patch', 'change', 'emit-selection', 'emit-selection-dir', 'order', 'allow'].find(
+    const refused = ['patch', 'change', 'emit-selection', 'emit-selection-dir', 'order', 'allow', 'split'].find(
       (name) => flags.has(name) || repeated.has(name),
     )
     if (refused !== undefined) throw new UsageError(`--against does not take --${refused}`)
+  }
+  const shares = stringOf(flags, 'split')
+  const share = shares === undefined ? null : /^(\d+)\/(\d+)$/.exec(shares)
+  const split =
+    share === null ? undefined : { index: Number(share[1]), total: Number(share[2]) }
+  if (shares !== undefined && (split === undefined || split.index < 1 || split.index > split.total)) {
+    throw new UsageError(`--split takes <index>/<total> with 1 <= index <= total, not "${shares}"`)
   }
   const label = stringOf(flags, 'label')
   // It becomes part of a shard's file name.
@@ -575,6 +585,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(order === undefined ? {} : { order }),
     ...(label === undefined ? {} : { label }),
     ...(against === undefined ? {} : { against }),
+    ...(split === undefined ? {} : { split }),
     ...(batch === undefined ? {} : { batch: resolve(cwd, batch) }),
     ...(emitSelection === undefined ? {} : { emitSelection: resolve(cwd, emitSelection) }),
     ...(emitSelectionDir === undefined ? {} : { emitSelectionDir: resolve(cwd, emitSelectionDir) }),

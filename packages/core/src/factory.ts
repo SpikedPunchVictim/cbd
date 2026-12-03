@@ -170,6 +170,12 @@ export interface SelectOptions {
    * skip them.
    */
   changes?: Change[]
+  /**
+   * Keep only part `index` (from 1) of `total` of a subset, for jobs that share it.
+   * Test files are kept together and balanced by recorded duration, the same way
+   * on every machine. A selection of `all` is not split.
+   */
+  split?: { index: number; total: number }
 }
 
 export interface MapSummary {
@@ -417,6 +423,49 @@ export interface Cbd {
   doctor(options?: { commit?: string }): DoctorResult
   /** Pure: no suite is run, the outcomes are supplied. */
   verify(selection: Selection, changes: Change[], outcomes: GroundTruth): Verification
+}
+
+/** Narrows a subset, in place, to one job's share of it. */
+function splitSelection(
+  root: string,
+  tests: readonly TestEntry[],
+  selection: Selection,
+  selected: TestEntry[],
+  { index, total }: { index: number; total: number },
+): TestEntry[] {
+  if (!Number.isInteger(total) || !Number.isInteger(index) || index < 1 || index > total) {
+    throw new Error(`cbd: split wants 1 <= index <= total, not ${String(index)}/${String(total)}`)
+  }
+  // Relative, so that two checkouts of one commit divide it alike.
+  const unit = ({ file, title }: { file: string | null; title: string }): string =>
+    file === null ? `title:${title}` : relative(root, file).split(sep).join('/')
+  const known = tests.flatMap((test) => (test.durationMs === undefined ? [] : [test.durationMs]))
+  const typical = known.length === 0 ? 1 : known.reduce((sum, ms) => sum + ms, 0) / known.length
+  const weights = new Map<string, number>()
+  for (const test of selected) {
+    weights.set(unit(test), (weights.get(unit(test)) ?? 0) + (test.durationMs ?? typical))
+  }
+  for (const file of selection.files ?? []) {
+    const key = unit({ file, title: '' })
+    if (!weights.has(key)) weights.set(key, typical)
+  }
+  const loads = new Array<number>(total).fill(0)
+  const mine = new Set<string>()
+  const ordered = [...weights].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  for (const [key, weight] of ordered) {
+    const lightest = loads.indexOf(Math.min(...loads))
+    loads[lightest]! += weight
+    if (lightest === index - 1) mine.add(key)
+  }
+
+  selection.tests = selection.tests.filter((at) => mine.has(unit(tests[at]!)))
+  const owed = (selection.owed ?? []).filter((test) => mine.has(unit(test)))
+  if (owed.length > 0) selection.owed = owed
+  else delete selection.owed
+  const files = (selection.files ?? []).filter((file) => mine.has(unit({ file, title: '' })))
+  if (files.length > 0) selection.files = files
+  else delete selection.files
+  return selected.filter((test) => mine.has(unit(test)))
 }
 
 /** One answer per changed path, so a caller never has to infer one from silence. */
@@ -1265,7 +1314,7 @@ export function createCbd(configured: CbdConfig): Cbd {
       const identity = (test: { file: string | null; title: string; ordinal?: number }): string =>
         `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
       const named = new Set(indexed.map(identity))
-      const selected = [
+      const everything = [
         ...indexed,
         ...owed
           .filter((entry) => !named.has(identity(entry)))
@@ -1287,6 +1336,10 @@ export function createCbd(configured: CbdConfig): Cbd {
         selection,
         new Set(base.ignored),
       )
+      const selected =
+        options.split === undefined || selection.mode === 'all'
+          ? everything
+          : splitSelection(root, loaded.map.tests, selection, everything, options.split)
       const duration = (entry: TestEntry): number => entry.durationMs ?? 0
       const chosen = selection.mode === 'all' ? loaded.map.tests : selected
       return {

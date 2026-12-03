@@ -413,6 +413,34 @@ test.group('createCbd', () => {
     }
   })
 
+  test('split divides a subset by test file, covering it exactly once', () => {
+    const { repo, a, commit, cleanup } = prepared()
+    try {
+      const specs = ['one', 'two', 'three'].map((name) => {
+        repo.write(`tests/${name}.spec.ts`, '//\n')
+        return join(realpath(repo.root), `tests/${name}.spec.ts`)
+      })
+      writeShard(repo.root, 'run.ndjson', shardText(commit, specs.flatMap((file, at) => [
+        { title: `first ${String(at)}`, file, touches: [ref(a, 'add@0', 1, 3)] },
+        { title: `second ${String(at)}`, file, touches: [ref(a, 'add@0', 1, 3)] },
+      ])))
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const parts = [1, 2].map((index) => cbd.select({ split: { index, total: 2 } }))
+      const whole = cbd.select()
+      assert.deepEqual(
+        parts.flatMap((part) => part.selected.map((test) => test.title)).sort(),
+        whole.selected.map((test) => test.title).sort(),
+      )
+      assert.deepEqual(parts.map((part) => part.selected.length).sort(), [2, 4])
+      assert.equal(parts[0]!.selection.tests.length, parts[0]!.selected.length)
+      assert.throws(() => cbd.select({ split: { index: 3, total: 2 } }), /split/)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('refresh adds the tests recorded longest ago, and owes nothing for them', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

@@ -81,7 +81,7 @@ Usage:
               [--patch <file.diff> | --change <path>:<start>[-<end>]]
               [--emit-selection <path>]
               [--emit-selection-dir <dir> --suite <name>=<glob,...> ...]
-              [--order impact] [--format text|json|summary]
+              [--order impact] [--split <index>/<total>] [--format text|json|summary]
   cbd explain <file>[:<line>] [--root <dir>] [--format json]
   cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
   cbd reaches --batch <rows.json> [--format json]
@@ -193,6 +193,7 @@ function runSelect(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): num
       ...(parsed.order === undefined ? {} : { order: parsed.order }),
       ...(parsed.strict === undefined ? {} : { strict: parsed.strict }),
       ...(parsed.allow === undefined ? {} : { allow: parsed.allow }),
+      ...(parsed.split === undefined ? {} : { split: parsed.split }),
     })
   } catch (error) {
     // No answer is not "keep the last answer": a runner that ignores our exit
@@ -200,8 +201,12 @@ function runSelect(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): num
     removeEmittedSelections(parsed)
     throw error
   }
-  // `--change` asks "what if"; it is not a run's selection.
-  if (parsed.change === undefined) logSelection(config, parsed.root, result, io.err)
+  if (parsed.split !== undefined && result.selection.mode === 'all') {
+    io.err('cbd: warning: "all" is not split; every job runs the whole suite')
+  }
+  // `--change` asks "what if"; it is not a run's selection, and a share of one is
+  // not another selection.
+  if (parsed.change === undefined && (parsed.split?.index ?? 1) === 1) logSelection(config, parsed.root, result, io.err)
   for (const warning of result.selection.warnings) io.err(`cbd: warning: ${warning}`)
   for (const note of result.selection.notes ?? []) io.err(`cbd: note: ${note}`)
   // A patch made at the repository top level has top-level paths; under a nested

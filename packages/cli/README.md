@@ -13,7 +13,7 @@ pnpm add -D @spikedpunch/cbd-cli @spikedpunch/cbd
 ```sh
 cbd --version
 cbd build   [--commit <sha>] [--partial] [--root <dir>] [--format json]
-cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commit <sha>]
+cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--split <i>/<n>] [--commit <sha>]
 cbd explain <file>[:<line>] [--root <dir>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
 cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
@@ -107,6 +107,17 @@ esac
   `selected` (with `tests`, the number this path selected), `untested`, `unmapped`, `unchanged` (the
   runtime module scope did not change), `ignored` (`why`: `include` or `unknownPolicyFor`) or `all`
   (`why`: the reason). Read `mode` first: some causes of `all` belong to no path.
+
+#### Sharing a subset between CI jobs
+
+```sh
+pnpm exec cbd select --split 2/4 --emit-selection sel.json
+```
+
+Job 2 of 4 gets its share: whole test files, balanced by the durations in the map, divided the same
+way on every machine that has the same commit and map. A share can be empty (exit `0`, no selection
+file): skip the run. An `all` answer is not split, so every job runs everything. `selection.reasons`
+and `selection.paths` still describe the whole selection. Build one map from all the jobs' shards.
 
 ### `cbd explain` and `cbd reaches`
 
