@@ -119,7 +119,9 @@ pnpm exec cbd select --split 2/4 --emit-selection sel.json
 ```
 
 Job 2 of 4 gets its share: whole test files, balanced by the durations in the map, divided the same
-way on every machine that has the same commit and map. A share can be empty (exit `0`, no selection
+way on every machine that has the same commit and map.
+Nothing checks that the jobs agree: give every job the same map and the same tree, or a test file can
+land in no job. A share can be empty (exit `0`, no selection
 file): skip the run. An `all` answer is not split, so every job runs everything. `selection.reasons`
 and `selection.paths` still describe the whole selection. Build one map from all the jobs' shards.
 
