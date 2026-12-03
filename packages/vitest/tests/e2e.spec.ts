@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { test } from '@japa/runner'
 import { buildMap, testsForFunction } from '@spikedpunch/cbd'
-import { parseShard } from '@spikedpunch/cbd/adapter'
+import { parseShard, writeSelection } from '@spikedpunch/cbd/adapter'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 // The CLI's own script, run with node: the `.bin` shim is a `.cmd` on Windows.
@@ -223,4 +223,22 @@ test('a run without a selection passes the guard', () => {
   const result = runGuarded()
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.doesNotMatch(result.stderr, /no test ran/)
+})
+
+// A test the map has never seen has no title to select; its file is what names it.
+test('every test of a file the selection names whole runs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-vitest-whole-'))
+  try {
+    const selection = join(dir, 'selection.json')
+    const one = join(packageRoot, 'fixture', 'tests', 'e2e', 'one.spec.mjs')
+    writeSelection(selection, [{ file: null, title: 'another file also adds' }], [one])
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_SELECTION: selection }
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    execFileSync(process.execPath, [vitest, 'run', '--config', config], { cwd: packageRoot, env, stdio: 'pipe' })
+    const titles = shardsIn(dir).flatMap((shard) => testsIn(shard).map((record) => record.title)).sort()
+    assert.deepEqual(titles, ['another file also adds', 'math > adds', 'math > subtracts'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

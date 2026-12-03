@@ -11,8 +11,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
 import {
+  namesFile,
   readSelection,
+  readSelectionPlan,
   readSelectionTests,
+  writeSelection,
   scanFromEnv,
   granularityFromEnv,
   GRANULARITY_ENV,
@@ -33,6 +36,37 @@ test.group('CBD_SELECTION', () => {
   test('no variable means no filter', () => {
     assert.equal(readSelection({}), undefined)
     assert.equal(readSelection({ [SELECTION_ENV]: '' }), undefined)
+  })
+
+  test('a selection naming whole files is read as a plan, and refused by a title reader', () => {
+    const { dir, path, cleanup } = tempDir()
+    try {
+      const spec = join(dir, 'a.spec.ts')
+      writeFileSync(spec, '')
+      writeSelection(path, [{ file: spec, title: 'adds' }], [spec])
+      const env = { [SELECTION_ENV]: path }
+      const plan = readSelectionPlan(env)!
+      assert.deepEqual([plan.titles, plan.files], [['adds'], [spec]])
+      assert.equal(namesFile(plan.files, spec), true)
+      assert.equal(namesFile(plan.files, join(dir, 'b.spec.ts')), false)
+      // An adapter that knows only titles would skip a test the file gained.
+      assert.throws(() => readSelection(env), /titles/)
+      assert.throws(() => readSelectionTests(env), /titles/)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a selection naming no whole file keeps the version 2 shape', () => {
+    const { path, cleanup } = tempDir()
+    try {
+      writeSelection(path, [{ file: null, title: 'adds' }])
+      const env = { [SELECTION_ENV]: path }
+      assert.deepEqual(readSelection(env), ['adds'])
+      assert.deepEqual(readSelectionPlan(env)!.files, [])
+    } finally {
+      cleanup()
+    }
   })
 
   test('a selection file yields its bare titles', () => {

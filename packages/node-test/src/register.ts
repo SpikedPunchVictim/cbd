@@ -20,12 +20,14 @@
  */
 import { spawnSync } from 'node:child_process'
 import { after, afterEach, beforeEach } from 'node:test'
-import { readSelection } from '@spikedpunch/cbd/adapter'
+import { namesFile, readSelectionPlan } from '@spikedpunch/cbd/adapter'
 import { existingPattern, fitsCommandLine, selectionPattern } from './identity.js'
 import { installNodeTest, type NodeTestHooks } from './install.js'
 
-const titles = readSelection(process.env)
-if (titles !== undefined) {
+const selection = readSelectionPlan(process.env)
+// A file the selection names whole runs unfiltered, so tests no map knows run too.
+if (selection !== undefined && !namesFile(selection.files, process.argv[1])) {
+  const { titles } = selection
   const pattern = selectionPattern(titles)
   const flag = `--test-name-pattern=${pattern}`
   const existing = existingPattern(process.execArgv)

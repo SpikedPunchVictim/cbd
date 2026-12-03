@@ -423,6 +423,33 @@ test('rule 3: testFilePolicy "all" forces the suite for a changed test file', ()
   assert.deepEqual(reasonKinds(result), ['all:test-file'])
 })
 
+test('rule 3: testFilePolicy "file" names the whole changed test file', () => {
+  const result = select(makeMap(), [change(SPEC, [{ start: 3, end: 3 }])], {
+    testFilePolicy: 'file',
+  })
+  assert.equal(result.mode, 'subset')
+  assert.deepEqual(result.tests, [0, 1, 2])
+  assert.deepEqual(result.files, [SPEC])
+  assert.equal(result.warnings.some((warning) => /not in the map/.test(warning)), false)
+})
+
+test('rule 3: testFilePolicy "file" names no file when no test file changed', () => {
+  const result = select(makeMap(), [change(TEST_HELPER, [{ start: 2, end: 2 }])], {
+    testFilePolicy: 'file',
+  })
+  assert.equal(result.mode, 'subset')
+  assert.equal(result.files, undefined)
+})
+
+test('rule 3: testFilePolicy "file" names a file whose tests are all owed a run', () => {
+  const only = '/repo/tests/only-failing.spec.ts'
+  const base = makeMap()
+  const map = { ...base, nonGreen: [{ file: only, title: 'fails' }], seen: [...(base.seen ?? []), only] }
+  const result = select(map, [change(only, [{ start: 1, end: 1 }])], { testFilePolicy: 'file' })
+  // Either answer runs the added test; a subset must name the file.
+  assert.ok(result.mode === 'all' || result.files?.includes(only), JSON.stringify(result))
+})
+
 test('rule 3: a brand-new test file cannot be named, so falls to unknown', () => {
   const result = select(makeMap(), [change('/repo/tests/brand-new.spec.ts', [{ start: 1, end: 1 }])])
   assert.equal(result.mode, 'all')

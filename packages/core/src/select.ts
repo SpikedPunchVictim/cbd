@@ -114,6 +114,12 @@ export interface Selection {
    * or `mode` is 'all'.
    */
   owed?: NonGreenTest[]
+  /**
+   * Test files every test of which must run, including any the map has never
+   * seen. Present only under `testFilePolicy: 'file'`; a runner that filters by
+   * title alone must run everything instead.
+   */
+  files?: string[]
   /** Changed files the map could not answer for. */
   unmapped: string[]
   /** Changed files the map knows no test reaches. */
@@ -157,7 +163,7 @@ export interface SelectConfig {
    * unnameable test as `newTests` rather than counting it as a miss. `all` is the
    * opt-in for a team that would rather pay the run than reason about the gap.
    */
-  testFilePolicy?: 'known' | 'all'
+  testFilePolicy?: 'known' | 'file' | 'all'
   /** Make a stale or dirty map force `mode: all` rather than merely warn. */
   strict?: boolean
   maxAgeCommits?: number
@@ -461,7 +467,7 @@ function functionsHit(
 function testFileChange(
   path: string,
   testFiles: string[],
-  policy: 'known' | 'all',
+  policy: 'known' | 'file' | 'all',
   testsDefinedIn: (file: string) => number[],
   testsTouchingFile: (file: string) => number[],
   definesTests: (file: string) => boolean,
@@ -471,6 +477,7 @@ function testFileChange(
   reasons: Reason[],
   warnings: string[],
   onLoadOnly: (path: string) => void,
+  wholeFiles: (tests: number[]) => void,
 ): boolean {
   if (matchesAnyGlob(path, testFiles) === null) return false
   const direct = testsDefinedIn(path)
@@ -498,6 +505,12 @@ function testFileChange(
   } else {
     for (const index of tests) selected.add(index)
     reasons.push({ kind: 'test-file', file: path, tests })
+    // The runner's own spelling of the file, which for compiled tests is the
+    // output the map recorded and not the source that changed.
+    if (policy === 'file') {
+      wholeFiles(tests)
+      return true
+    }
     // The one gap `known` accepts, said out loud. It cannot know whether this edit
     // added a test; a developer who did is the one person who needs to hear it.
     warnings.push(
@@ -534,6 +547,7 @@ export function select(
   const definesTests = config.definesTests ?? ((): boolean => false)
 
   const reasons: Reason[] = []
+  const whole = new Set<string>()
   const selected = new Set<number>()
   const unmapped: string[] = []
   const untested: string[] = []
@@ -855,6 +869,12 @@ export function select(
       continue
     }
 
+    // A test file with no green test is not one rule 3 can name, but an edit can
+    // still add a test to it.
+    if (testFilePolicy === 'file' && (map.nonGreen ?? []).some((entry) => entry.file === path)) {
+      whole.add(path)
+    }
+
     // Rule 3 — a test file whose tests the registry can name. Under the default
     // `testFilePolicy: 'all'` the whole suite runs, because the map cannot name a
     // test the change *added* to this file; `'known'` is the opt-in fast path.
@@ -881,6 +901,12 @@ export function select(
         reasons,
         warnings,
         (helper) => noTouches(helper),
+        (tests) => {
+          for (const index of tests) {
+            const file = map.tests[index]?.file
+            if (file !== undefined && file !== null) whole.add(file)
+          }
+        },
       )
     ) {
       continue
@@ -1190,6 +1216,7 @@ export function select(
     reasons,
     tests: forced ? [] : orderTests(selected, reasons, config.order),
     ...(forced || map.nonGreen === undefined ? {} : { owed: map.nonGreen }),
+    ...(forced || whole.size === 0 ? {} : { files: [...whole].sort() }),
     unmapped: [...new Set(unmapped)].sort(),
     untested: [...new Set(untested)].sort(),
     ignored: [...new Set(ignored)].sort(),

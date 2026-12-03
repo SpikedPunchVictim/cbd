@@ -136,6 +136,7 @@ export {
   SELECTION_ENV,
   writeSelection,
   type SelectionFile,
+  type SelectionPlan,
   type SelectionTest,
 } from './env.js'
 

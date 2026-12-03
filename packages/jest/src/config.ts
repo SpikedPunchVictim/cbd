@@ -22,8 +22,17 @@ const escapePart = (part: string): string => part.replace(REGEX_SPECIALS, '\\$&'
 export function selectionPattern(path: string | undefined = process.env.CBD_SELECTION): string | undefined {
   if (path === undefined || path === '') return undefined
   const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+    version?: unknown
     titles?: unknown
     tests?: unknown
+  }
+  // Version 3 names whole test files, and `testNamePattern` sees names, not files:
+  // no pattern can run an unknown test of one file, so everything runs.
+  if (parsed.version === 3) {
+    process.stderr.write(
+      'cbd: the selection names whole test files, which Jest cannot filter by; running every test.\n',
+    )
+    return undefined
   }
   // The CLI's `--emit-selection` and `cbd collect` write v2; the older reader
   // accepted only v1, so every subset bridge into Jest aborted.

@@ -39,6 +39,7 @@
  */
 import type { CoverageMap, Selection } from '@spikedpunch/cbd'
 import {
+  namesFile,
   Recorder,
   classifyStatus,
   type Correlator,
@@ -353,6 +354,16 @@ export interface JapaDeclaredTest {
   options: { title: string; isSkipped?: boolean; executor?: unknown; meta?: { fileName?: string } }
 }
 
+/** The titles declared by the test files `files` names, as the title filter matches them. */
+export function titlesIn(suites: JapaRunnerLike['suites'], files: readonly string[]): string[] {
+  const declared = suites.flatMap((suite) =>
+    suite.stack.flatMap((entry) => ('tests' in entry ? entry.tests : [entry])),
+  )
+  return declared
+    .filter((entry) => namesFile(files, entry.options.meta?.fileName))
+    .map((entry) => entry.options.title)
+}
+
 /** The part of japa's runner that says which tests were declared. */
 export interface JapaRunnerLike {
   suites: readonly {
@@ -383,6 +394,8 @@ interface JapaFailedNode {
 export interface JapaConfigLike {
   cwd?: string
   filters: { tests?: string[]; files?: string[] }
+  /** japa's live filter, consulted as each test is about to run. */
+  refiner?: { add(layer: 'tests', values: string[]): unknown }
 }
 
 /**

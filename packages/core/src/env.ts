@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ScanOptions } from './normalize.js'
+import { realpath } from './paths.js'
 
 /**
  * Set to `1`/`true` when the tool's own code is the code under test.
@@ -116,9 +117,23 @@ export interface SelectionTest {
  * because an adapter and a CLI do not upgrade together and a file written by an
  * older `cbd collect` must not become "no filter".
  */
-export interface SelectionFile {
-  version: 2
-  tests: SelectionTest[]
+export type SelectionFile =
+  | { version: 2; tests: SelectionTest[] }
+  /**
+   * `files` are test files every test of which must run, including tests no map
+   * knows. The entries sit under `selected`, not `tests`, so that a reader which
+   * filters by title alone refuses the file instead of skipping those tests.
+   */
+  | { version: 3; selected: SelectionTest[]; files: string[] }
+
+/** What a runner is to run. */
+export interface SelectionPlan {
+  /** Bare titles of the selected tests. */
+  titles: string[]
+  /** The entries, absent for a version 1 file. */
+  tests?: SelectionTest[]
+  /** Test files every test of which runs, whatever its title. */
+  files: string[]
 }
 
 /**
@@ -140,6 +155,7 @@ export function writeSelection(
     line?: number
     column?: number
   }>,
+  files: readonly string[] = [],
 ): SelectionFile {
   const seen = new Set<string>()
   const entries: SelectionTest[] = []
@@ -156,7 +172,10 @@ export function writeSelection(
       ...(entry.column === undefined ? {} : { column: entry.column }),
     })
   }
-  const file: SelectionFile = { version: 2, tests: entries }
+  const file: SelectionFile =
+    files.length === 0
+      ? { version: 2, tests: entries }
+      : { version: 3, selected: entries, files: [...files] }
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(file))
   return file
@@ -169,7 +188,7 @@ export function writeSelection(
  * like a slow run rather than a broken bridge, and the cost of finding that later
  * is higher than failing now.
  */
-export function readSelection(env: NodeJS.ProcessEnv = process.env): string[] | undefined {
+export function readSelectionPlan(env: NodeJS.ProcessEnv = process.env): SelectionPlan | undefined {
   const path = env[SELECTION_ENV]
   if (path === undefined || path === '') return undefined
 
@@ -180,10 +199,15 @@ export function readSelection(env: NodeJS.ProcessEnv = process.env): string[] | 
     throw new Error(`cbd: cannot read the selection at ${path}: ${String(error)}`)
   }
 
-  const tests = selectionTests(parsed, path)
+  const whole = (parsed as { version?: unknown } | null)?.version === 3
+  const tests = selectionTests(parsed, path, whole ? 'selected' : 'tests')
   if (tests !== undefined) {
     if (tests.length === 0) throw emptySelection(path)
-    return [...new Set(tests.map((test) => test.title))]
+    const files = whole ? (parsed as { files?: unknown }).files : []
+    if (!Array.isArray(files) || files.some((file) => typeof file !== 'string')) {
+      throw new Error(`cbd: the selection at ${path} has a malformed "files"`)
+    }
+    return { titles: [...new Set(tests.map((test) => test.title))], tests, files: files as string[] }
   }
 
   const titles = (parsed as { titles?: unknown } | null)?.titles
@@ -194,7 +218,12 @@ export function readSelection(env: NodeJS.ProcessEnv = process.env): string[] | 
     )
   }
   if (titles.length === 0) throw emptySelection(path)
-  return titles
+  return { titles: titles as string[], files: [] }
+}
+
+/** The selected titles, for a runner that filters by title and nothing else. */
+export function readSelection(env: NodeJS.ProcessEnv = process.env): string[] | undefined {
+  return titlesOnly(env)?.titles
 }
 
 /**
@@ -204,20 +233,32 @@ export function readSelection(env: NodeJS.ProcessEnv = process.env): string[] | 
 export function readSelectionTests(
   env: NodeJS.ProcessEnv = process.env,
 ): SelectionTest[] | undefined {
-  const path = env[SELECTION_ENV]
-  if (path === undefined || path === '') return undefined
+  return titlesOnly(env)?.tests
+}
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    throw new Error(`cbd: cannot read the selection at ${path}: ${String(error)}`)
+function titlesOnly(env: NodeJS.ProcessEnv): SelectionPlan | undefined {
+  const plan = readSelectionPlan(env)
+  if (plan !== undefined && plan.files.length > 0) {
+    throw new Error(
+      `cbd: the selection at ${String(env[SELECTION_ENV])} names whole test files, which a ` +
+        'filter on titles alone would not run in full; read it with readSelectionPlan',
+    )
   }
+  return plan
+}
 
-  const tests = selectionTests(parsed, path)
-  if (tests === undefined) return undefined
-  if (tests.length === 0) throw emptySelection(path)
-  return tests
+/** Whether `file` is one of the plan's whole files, comparing real paths. */
+export function namesFile(files: readonly string[], file: string | null | undefined): boolean {
+  if (file === null || file === undefined) return false
+  const real = (path: string): string => {
+    try {
+      return realpath(path)
+    } catch {
+      return path
+    }
+  }
+  const wanted = real(file)
+  return files.some((entry) => real(entry) === wanted)
 }
 
 function emptySelection(path: string): Error {
@@ -234,11 +275,15 @@ function emptySelection(path: string): Error {
  * malformed file, reported by the caller's v1 check with a message naming both
  * accepted shapes.
  */
-function selectionTests(parsed: unknown, path: string): SelectionTest[] | undefined {
-  const tests = (parsed as { tests?: unknown } | null)?.tests
+function selectionTests(
+  parsed: unknown,
+  path: string,
+  key: 'tests' | 'selected',
+): SelectionTest[] | undefined {
+  const tests = (parsed as Record<string, unknown> | null)?.[key]
   if (tests === undefined) return undefined
   if (!Array.isArray(tests)) {
-    throw new Error(`cbd: the selection at ${path} has a non-array "tests"`)
+    throw new Error(`cbd: the selection at ${path} has a non-array "${key}"`)
   }
   return tests.map((entry, index) => {
     const test = entry as Partial<SelectionTest> | null

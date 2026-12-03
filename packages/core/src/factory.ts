@@ -1150,6 +1150,9 @@ export function createCbd(configured: CbdConfig): Cbd {
       )
       if (owed.length > 0) selection.owed = owed
       else delete selection.owed
+      const whole = (selection.files ?? []).filter((file) => existsSync(file))
+      if (whole.length > 0) selection.files = whole
+      else delete selection.files
       const indexed = selection.tests
         .map((index) => loaded.map.tests[index])
         .filter((entry): entry is TestEntry => entry !== undefined)

@@ -229,7 +229,7 @@ function emitSelection(parsed: ParsedArgs, result: SelectResult, io: Io): void {
     }
     return
   }
-  writeSelection(path, result.selected)
+  writeSelection(path, result.selected, result.selection.files)
   io.err(`cbd: wrote ${plural(result.selected.length, 'test')} to ${path}`)
 }
 
@@ -344,12 +344,15 @@ function emitSuiteSelections(parsed: ParsedArgs, result: SelectResult, io: Io): 
       }
       continue
     }
-    writeSelection(file.path, tests)
+    // A whole file goes to the suites its tests went to.
+    const named = new Set(tests.map((test) => test.file))
+    writeSelection(file.path, tests, (result.selection.files ?? []).filter((path) => named.has(path)))
     writtenNames.add(basename(file.path))
     wrote += 1
   }
   if (unmatched.length > 0) {
-    writeSelection(other, unmatched)
+    const named = new Set(unmatched.map((test) => test.file))
+    writeSelection(other, unmatched, (result.selection.files ?? []).filter((path) => named.has(path)))
     writtenNames.add('_other.json')
     wrote += 1
     io.err(`cbd: ${plural(unmatched.length, 'selected test')} matched no suite; wrote ${other}`)

@@ -51,3 +51,10 @@ test('a title containing " > " admits every reading', () => {
     ),
   )
 })
+
+test('a selection naming whole files applies no pattern, so nothing in them is skipped', () => {
+  withSelection(
+    JSON.stringify({ version: 3, selected: [{ id: 'a::b', file: 'a', title: 'b' }], files: ['a'] }),
+    (path) => assert.equal(selectionPattern(path), undefined),
+  )
+})

@@ -123,6 +123,9 @@ export function selectLines(result: SelectResult, root: string): string[] {
     for (const reason of result.selection.reasons) lines.push(`all tests: ${reasonLine(root, reason)}`)
   } else {
     for (const entry of result.selected) lines.push(entryLine(root, entry))
+    for (const file of result.selection.files ?? []) {
+      lines.push(`every test in ${shown(root, file)}, including any not in the map`)
+    }
   }
   const files = plural(result.changes.length, 'changed file')
   const summary = `${short(result.map.commit)}, ${behind(result.map.distance)}`

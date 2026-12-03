@@ -108,9 +108,9 @@
       "description": "Globs of files that define tests. A test helper that defines none is answered from the map."
     },
     "testFilePolicy": {
-      "enum": ["known", "all"],
+      "enum": ["known", "file", "all"],
       "default": "known",
-      "description": "What a changed test file means. 'known' selects the tests the map already knows in that file and warns that an added test cannot be named; 'all' forces the whole suite. Default is 'known' because spec edits are common and 'all' would make most runs full."
+      "description": "What a changed test file means. 'known' selects the tests the map already knows in that file and warns that an added test cannot be named; 'file' runs every test in that file, including added ones (Jest runs everything); 'all' forces the whole suite. Default is 'known' because spec edits are common and 'all' would make most runs full."
     },
     "maxAgeCommits": {
       "type": "integer",

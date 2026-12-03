@@ -158,7 +158,7 @@ function planSelection(options: CollectOptions, selectionPath: string): Selectio
   // ids as well, so a v2-aware adapter need not fall back to titles.
   const titles = [...new Set(result.selected.map((entry) => entry.title))]
   if (titles.length > 0) {
-    writeSelection(selectionPath, result.selected)
+    writeSelection(selectionPath, result.selected, result.selection.files)
     options.out(`selected ${plural(titles.length, 'test')} for ${files}`)
   }
   return { titles, base, changed: result.changes.length }

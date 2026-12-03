@@ -453,9 +453,10 @@ function selectFrom(file: Record<string, unknown>, root: string, path: string): 
   if (
     testFilePolicy !== undefined &&
     testFilePolicy !== 'known' &&
+    testFilePolicy !== 'file' &&
     testFilePolicy !== 'all'
   ) {
-    throw new Error(`cbd: ${path} "testFilePolicy" must be "known" or "all"`)
+    throw new Error(`cbd: ${path} "testFilePolicy" must be "known", "file" or "all"`)
   }
   const unknownPolicy = policy(file.unknownPolicy, 'unknownPolicy', path)
   const betweenPolicy = policy(file.betweenPolicy, 'betweenPolicy', path)

@@ -71,16 +71,16 @@ import {
   installProcessTracking,
   installReadTracking,
   parseInspectorTarget,
-  readSelection,
+  namesFile,
+  readSelectionPlan,
   granularityFromEnv,
-  readSelectionTests,
   rescanningSocketSource,
   scanFromEnv,
   type OwnerIndex,
   type Recorder,
   type ScanOptions,
 } from '@spikedpunch/cbd/adapter'
-import {
+import { titlesIn,
   applyTests,
   beginShard,
   installJapaAdapter,
@@ -458,14 +458,27 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // diff. Reading it here is what makes the automatic case automatic; a
     // consumer that never runs `cbd collect` never sets the variable, and one that
     // passes `only` explicitly is not overridden.
-    const only = options.only ?? readSelection(process.env)
+    const selection = options.only === undefined ? readSelectionPlan(process.env) : undefined
+    const only = options.only ?? selection?.titles
     if (only !== undefined) applyTests(config, only)
+    // japa filters by title alone, and a whole file's titles are only known once it
+    // has been imported: add them when the run starts, before anything is filtered.
+    if (selection !== undefined && selection.files.length > 0) {
+      const refiner = config.refiner
+      if (refiner === undefined || runner === undefined) {
+        throw new Error('cbd: this japa version does not let a plugin run a whole test file')
+      }
+      emitter.on('runner:start', () => {
+        refiner.add('tests', titlesIn(runner.suites, selection.files))
+      })
+    }
     // The titles filter runs after japa has imported every spec file. When the
     // selection came from the environment it also names each test's file, so the
     // files nothing was selected from are never imported. An explicit `only` has
     // titles and no files, and is left to the titles alone.
-    if (options.only === undefined && only !== undefined) {
-      if (narrowFiles(config, readSelectionTests(process.env))) {
+    if (selection !== undefined) {
+      const wholeOnes = selection.files.map((file) => ({ id: file, file, title: file }))
+      if (narrowFiles(config, selection.tests && [...selection.tests, ...wholeOnes])) {
         guardNarrowed(emitter, config.filters.files!)
       }
     }

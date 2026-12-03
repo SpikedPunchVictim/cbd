@@ -184,7 +184,7 @@ test.group('cbd.config.json', () => {
       assert.throws(() => parseConfig({ unknownPolicy: 'maybe' }, root), /"unknownPolicy" must be/)
       assert.throws(
         () => parseConfig({ testFilePolicy: 'every' }, root),
-        /"testFilePolicy" must be "known" or "all"/,
+        /"testFilePolicy" must be "known", "file" or "all"/,
       )
       assert.throws(() => parseConfig({ include: 'src/**' }, root), /"include" must be an array/)
       assert.throws(() => parseConfig({ maxAgeCommits: -1 }, root), /non-negative integer/)

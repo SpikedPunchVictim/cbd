@@ -5,6 +5,12 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`testFilePolicy: 'file'` runs every test in a changed test file**, so a test the change added runs
+  without paying for the whole suite. The selection lists those files (`selection.files`) and the
+  selection file takes a version 3 shape that a title-only reader refuses. Jest, and mocha with
+  `--parallel`, cannot filter by file and run everything when one is named. An adapter written against
+  the library reads it with `readSelectionPlan`.
+
 - **A test that failed at recording is part of every selection until it passes.** The map listed a
   failed test in `nonGreen`, which selection never read, so a selected run could pass while a test
   reaching the changed code was still failing. A subset selection now names these tests

@@ -23,7 +23,8 @@ import {
   inProcessSource,
   installProcessTracking,
   installReadTracking,
-  readSelection,
+  namesFile,
+  readSelectionPlan,
   granularityFromEnv,
   scanFromEnv,
   socketDirFromEnv,
@@ -64,14 +65,15 @@ interface VitestWorkerScope {
  */
 export async function installVitest(hooks: VitestHooks): Promise<void> {
   const base = process.env.CBD_SHARD
-  const selection = readSelection(process.env)
-  const wanted = selection === undefined ? null : new Set(selection)
+  const selection = readSelectionPlan(process.env)
+  const scope = globalThis as VitestWorkerScope
+  const file = scope.__vitest_worker__?.filepath
+  // Every test of a file the selection names whole runs, including ones no map knows.
+  const wanted =
+    selection === undefined || namesFile(selection.files, file) ? null : new Set(selection.titles)
   // Selecting and recording are independent, and the contract says so: a run
   // narrowed by `cbd select --emit-selection` carries only CBD_SELECTION.
   if ((base === undefined || base === '') && wanted === null) return
-
-  const scope = globalThis as VitestWorkerScope
-  const file = scope.__vitest_worker__?.filepath
 
   const socketDir = socketDirFromEnv()
   if (socketDir !== undefined && socketDir !== '' && scope.__cbdVitestNoService !== true) {

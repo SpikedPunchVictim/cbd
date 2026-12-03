@@ -91,7 +91,9 @@ if (shardPath !== undefined || selecting) {
   // Read before the suite is imported: a malformed or empty selection must fail
   // here, while the message can still say which file is wrong, rather than after
   // mocha has already loaded every test file.
-  const only = core.readSelection(process.env)
+  const selection = core.readSelectionPlan(process.env)
+  const only = selection?.titles
+  const whole = selection?.files ?? []
 
   let recorder: Recorder | null = null
   let stopReads: (() => void) | null = null
@@ -134,7 +136,9 @@ if (shardPath !== undefined || selecting) {
             'running the complement would skip every selected test',
         )
       }
-      this.grep(pattern)
+      // Parallel workers filter in their own processes and cannot be told a whole
+      // file's titles, so a selection naming one runs everything there.
+      if (whole.length === 0 || this.options.parallel !== true) this.grep(pattern)
     }
 
     // Only the process that runs the suite checks that something ran. A test that
@@ -154,6 +158,18 @@ if (shardPath !== undefined || selecting) {
       return failures === 0 ? 1 : failures
     }
     const counted = (runner: Mocha.Runner): Mocha.Runner => {
+      // A whole file's titles are only known once it is loaded. mocha reads the
+      // grep suite by suite, after this event.
+      if (whole.length > 0 && this.options.parallel !== true) {
+        runner.once('start', () => {
+          const added: string[] = []
+          runner.suite.eachTest((test) => {
+            if (core.namesFile(whole, test.file)) added.push(test.fullTitle())
+            return false
+          })
+          runner.grep(selectionPattern([...only!, ...added]), false)
+        })
+      }
       // A skipped test is reported as pending and is not "nothing ran".
       runner.on('test end', () => void (ran += 1))
       runner.on('pending', () => void (ran += 1))

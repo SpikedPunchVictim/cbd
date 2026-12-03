@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { buildMap, testsForFunction } from '@spikedpunch/cbd'
-import { parseShard } from '@spikedpunch/cbd/adapter'
+import { parseShard, writeSelection } from '@spikedpunch/cbd/adapter'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const register = pathToFileURL(join(packageRoot, 'dist', 'src', 'register.js')).href
@@ -233,4 +233,25 @@ test('a run without a selection passes the guard', () => {
   const result = runGuarded()
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.doesNotMatch(result.stderr, /no test ran/)
+})
+
+// A test the map has never seen has no title to select; its file is what names it.
+test('every test of a file the selection names whole runs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-node-test-whole-'))
+  try {
+    run(dir, join(dir, 'all.ndjson'))
+    const everything = selectedTitles(dir)
+    for (const shard of shardsIn(dir)) rmSync(shard)
+
+    const selection = join(dir, 'whole.json')
+    writeSelection(selection, [{ file: null, title: 'another file also adds' }], [aFile])
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_SELECTION: selection }
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    delete env.NODE_TEST_CONTEXT
+    spawnSync(process.execPath, ['--import', register, '--test', ...reporting, aFile, bFile], { cwd: fixture, env })
+    assert.deepEqual(selectedTitles(dir), everything)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

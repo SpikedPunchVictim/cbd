@@ -263,6 +263,21 @@ test.group('createCbd', () => {
     }
   })
 
+  test('testFilePolicy "file" names a changed test file, and not a deleted one', () => {
+    const { repo, spec, cleanup } = prepared()
+    try {
+      createCbd({ root: repo.root }).build()
+      const cbd = createCbd({ root: repo.root, select: { testFilePolicy: 'file' } })
+      assert.equal(cbd.select().selection.files, undefined)
+      writeFileSync(spec, `${readFileSync(spec, 'utf8')}\n// edited\n`)
+      assert.deepEqual(cbd.select().selection.files, [spec])
+      rmSync(spec)
+      assert.equal(cbd.select().selection.files, undefined)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a chain of partial maps records its last full build, and expires', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

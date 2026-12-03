@@ -498,7 +498,15 @@ Only the call is seen; the child's work is not. `CBD_TRACK_PROCESSES=0` turns th
 
 `cbd collect` writes the v2 selection file `{ "version": 2, "tests": [{ id, file, title, … }] }`;
 a v1 `{ "titles": [...] }` file is still read, so an adapter and a CLI do not have to upgrade
-together. `ADAPTER_CONTRACT_VERSION` is exported from the package root and the adapter entry, and
+together.
+
+Under `testFilePolicy: 'file'` a selection can name whole test files. The file is then
+`{ "version": 3, "selected": [...], "files": [...] }`, and an adapter must run every test in each of
+`files`, whatever its title (`readSelectionPlan`). The entries are not under `tests`, so a reader that
+filters by title alone refuses the file rather than skipping an added test; `readSelection` does the
+same. How each adapter does it: Vitest and node:test run such a file unfiltered; japa and mocha add the
+titles the file declared once it has loaded; mocha with `--parallel` and Jest run everything, since
+neither can be told a file. `ADAPTER_CONTRACT_VERSION` is exported from the package root and the adapter entry, and
 `cbd --version --format json` reports it.
 
 The contract is window-based, deliberately not `AsyncLocalStorage`-based: no supported runner lets
@@ -768,7 +776,7 @@ source changes.
 | a changed file matches `alwaysAll` globs (lockfile, `package.json`, test config, `tsconfig*`, migrations — user-configured) | `mode: all`, reason names the file |
 | a changed `package.json` (a resolution file: Node reads it outside the tracked fs API, so the map has no read edge for it) | the tests that touched or loaded a file under its directory — the package's importers — with reason `resolution`; `mode: all` when the map has no evidence under that directory, when its only evidence is the `@between` bucket, or when every evidence file is under it (the root `package.json`). Claimed regardless of `include`, since `exports`/`main` decides what an importer loads |
 | a changed file is touched only by `@load` or `@teardown` (startup code, global setup) | `mode: all` |
-| a changed file is a test file (it defines tests the map knows, or is a helper that statically contains a registration call) | select the tests the map knows in that file and **warn that an added test cannot be named** (`testFilePolicy: 'known'`, the default); `'all'` forces the suite; a new test file the map has never seen → all |
+| a changed file is a test file (it defines tests the map knows, or is a helper that statically contains a registration call) | select the tests the map knows in that file and **warn that an added test cannot be named** (`testFilePolicy: 'known'`, the default); `'file'` also lists the file in `files`, and the runner runs every test in it; `'all'` forces the suite; a new test file the map has never seen → all |
 | a changed file is in the map, and a hunk intersects a mapped function's line range | the tests that touched that function |
 | a changed file is in the map, and a hunk has **any line** outside every function (imports, top-level constants, class field initializers) | every test that touched the file, **plus every test in the process that evaluated the module body** (`@load`/`@teardown`); `mode: all` when the map has no such attribution |
 | a changed function in the map **also executed at load** (its key is in `@load`) | its tests, **plus every test in the process that loaded the module** (`@load` observers); `mode: all` when the map has no such attribution. `@teardown` is excluded: it runs after the tests and cannot feed them |
@@ -898,7 +906,9 @@ run (`cbd-81h.2`; the replay found a commit adding 18 tests to two known spec fi
 unselectable). `testFilePolicy: 'all'` is the opt-in that pays for the gap with a full run. `known`
 is the default because spec edits are the ordinary way this repository's commits land — **53 of the
 79** measured commits in one week and **140 of 253** in one month touch a stores spec, so `all`
-would make nearly every run full and give up the tool's benefit. The gap is reported, not hidden:
+would make nearly every run full and give up the tool's benefit. `'file'` sits between them: the
+changed test file runs whole, so an added test runs and nothing else is added to the selection (§7).
+Under `known` the gap is reported, not hidden:
 `select` warns, and `verify`/the replay report an unnameable test as `newTests` rather than as a
 miss.
 
@@ -1083,6 +1093,7 @@ export interface Selection {
   mode: 'subset' | 'all'
   reasons: Reason[]                    // why each test is in, or why the answer is "all"
   tests: TestId[]                      // empty when mode is 'all'
+  files?: string[]                     // test files to run whole (testFilePolicy 'file')
   unmapped: string[]                   // changed files the map could not answer for
   untested: string[]                   // changed files the map knows no test reaches
   ignored: string[]                    // changed files outside include, and not claimed by a rule

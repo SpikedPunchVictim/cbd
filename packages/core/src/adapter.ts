@@ -76,12 +76,15 @@ export {
   GRANULARITY_ENV,
   granularityFromEnv,
   INCLUDE_SELF_ENV,
+  namesFile,
   readSelection,
+  readSelectionPlan,
   readSelectionTests,
   scanFromEnv,
   SELECTION_ENV,
   writeSelection,
   type SelectionFile,
+  type SelectionPlan,
   type SelectionTest,
 } from './env.js'
 
