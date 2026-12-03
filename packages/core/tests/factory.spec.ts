@@ -319,8 +319,9 @@ test.group('createCbd', () => {
   test('tests that ran code outside the repository are selected on every change', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
-      // Any real file outside the fixture repository and the temp directory.
-      const sibling = fileURLToPath(import.meta.url)
+      // Any real file outside the fixture repository and the temp directory. This
+      // checkout may itself be under the temp directory; the Node binary is not.
+      const sibling = process.execPath
       writeShard(
         repo.root,
         'run.ndjson',
