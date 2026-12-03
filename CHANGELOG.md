@@ -5,6 +5,10 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`cbd verify -- <full test command>`** runs the whole suite and names each failing test the
+  selection would have skipped. **`cbd select --commit <a> --against <b>`** shows what two maps
+  choose for the same change.
+
 - **Answers a wrapper can act on.** `selection.warningDetails` gives each warning a stable `code`,
   and `select --strict --allow <code>` accepts named codes. `selection.paths` has a disposition for
   every changed path. `stats --format json` gains `perTestFile` (tests, owed tests, whether the

@@ -21,6 +21,7 @@ cbd collect [--no-select] [--no-build] [--shard <path>] -- <test command>
 cbd begin   [--no-select] [--root <dir>] [--format json]
 cbd run     [--label <name>] -- <test command>
 cbd finish  [--no-build] [--root <dir>] [--format json]
+cbd verify  [--since <ref>] [--format json] -- <full test command>
 cbd gc      [--keep <n>] [--root <dir>] [--format json]
 ```
 
@@ -153,6 +154,31 @@ command failed or recorded no shard, if HEAD moved, or if the tree has uncommitt
 failed command under the same `--label` and finish again. It lists the tests that failed and the
 selected tests no command ran (`--format json` for a script). `--no-build` reports only, and
 `begin --no-select` records a full suite. There is one session per checkout: `begin` replaces it.
+
+### `cbd verify`
+
+Measures selection before you trust it. It selects for the changes since the map's commit (or
+`--since <ref>`), runs the command you give it, which must be the **whole** suite, and lists each
+failing test the selection would have skipped.
+
+```sh
+pnpm exec cbd verify --since origin/main -- pnpm test
+```
+
+Exit `0` means no failing test was left out; `1` means one was, or that nothing could be verified (no
+test recorded, a recording cut short, or a failing command with no recorded test failure). A test
+that fails whatever the change is reported too. It builds no map. With `--format json` the command's
+stdout goes to stderr, and the report is `{ mode, selected, ran, failed, missed }`.
+
+### Comparing two maps
+
+```sh
+pnpm exec cbd select --commit <a> --against <b> --format json
+```
+
+What each of the two maps chooses for the changes since `<a>` (or `--since <ref>`): `base`,
+`against`, `onlyBase`, `onlyAgainst`. It checks that a chain of partial updates still selects what a
+full recording does. The last two are empty when either side answers `all`, so read `mode` first.
 
 ### `cbd gc`
 

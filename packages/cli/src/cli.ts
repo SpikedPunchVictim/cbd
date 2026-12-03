@@ -45,6 +45,7 @@ import { EXIT } from './exit.js'
 import { findFlaky, type FlakyResult } from './flaky.js'
 import { DEFAULT_KEEP, gc, type GcResult } from './gc.js'
 import { begin, finish, runInSession } from './session.js'
+import { compare, verify } from './verify.js'
 import { versions } from './version.js'
 import {
   batchLines,
@@ -91,6 +92,7 @@ Usage:
   cbd begin   [--no-select] [--root <dir>] [--format json]
   cbd run     [--label <name>] -- <test command>
   cbd finish  [--no-build] [--root <dir>] [--format json]
+  cbd verify  [--since <ref>] [--root <dir>] [--format json] -- <full test command>
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
 
 select exits 0 when it selected a subset and 3 when the answer is "run all",
@@ -118,6 +120,10 @@ commands. begin selects and remembers HEAD; each run records one command under
 that selection, in parallel if wanted; finish builds one map from them. It
 builds nothing when a command failed or recorded nothing, HEAD moved, or the
 tree is dirty, and lists the selected tests that did not run.
+
+verify runs the whole suite and lists the failing tests the selection would have
+skipped; it exits 1 if there is one. select --commit <a> --against <b> shows what
+each of two maps chooses for the changes since <a> (or --since).
 
 gc keeps the newest --keep runs of each kind (default 10) under the state
 directory and removes the rest. It always keeps the map select would use here and
@@ -592,6 +598,33 @@ function runGc(config: CbdConfig, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
+function runVerify(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
+  const { code, result, lines } = verify({
+    config,
+    root: parsed.root,
+    cwd: options.cwd,
+    exec: parsed.exec,
+    ...(parsed.since === undefined ? {} : { since: parsed.since }),
+    // With --format json the report is the only thing on stdout.
+    quiet: parsed.format === 'json',
+  })
+  output(parsed, result, lines, options)
+  return code
+}
+
+function runCompare(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
+  const { result, lines } = compare({
+    config,
+    root: parsed.root,
+    commit: parsed.commit!,
+    against: parsed.against!,
+    ...(parsed.since === undefined ? {} : { since: parsed.since }),
+    worktree: parsed.worktree,
+  })
+  output(parsed, result, lines, options)
+  return EXIT.ok
+}
+
 function runSession(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
   // With --format json the report is the only thing on stdout.
   const quiet = parsed.format === 'json'
@@ -671,7 +704,9 @@ export function run(argv: string[], options: RunOptions): number {
       case 'build':
         return runBuild(cbd, parsed, options)
       case 'select':
-        return runSelect(cbd, parsed, options)
+        return parsed.against === undefined
+          ? runSelect(cbd, parsed, options)
+          : runCompare(config, parsed, options)
       case 'explain':
         return runExplain(cbd, parsed, options)
       case 'reaches':
@@ -686,6 +721,8 @@ export function run(argv: string[], options: RunOptions): number {
       case 'run':
       case 'finish':
         return runSession(config, parsed, options)
+      case 'verify':
+        return runVerify(config, parsed, options)
       case 'gc':
         return runGc(config, parsed, options)
     }

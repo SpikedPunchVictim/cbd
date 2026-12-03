@@ -27,6 +27,7 @@ export type Command =
   | 'begin'
   | 'run'
   | 'finish'
+  | 'verify'
   | 'gc'
   | 'version'
   | 'help'
@@ -65,6 +66,8 @@ export interface ParsedArgs {
   incremental: boolean
   /** `build`: use these shards alone, even if the run looks incomplete. */
   full: boolean
+  /** `select`: a second map commit to compare `--commit`'s choice with. */
+  against?: string
   /** `select`: warning codes `--strict` accepts. */
   allow?: string[]
   /** `run`: names the command, so a rerun of it replaces the earlier one. */
@@ -110,6 +113,7 @@ const COMMANDS = new Set<string>([
   'begin',
   'run',
   'finish',
+  'verify',
   'gc',
   'help',
 ])
@@ -134,6 +138,7 @@ const VALUE_FLAGS = new Set([
   'target',
   'label',
   'allow',
+  'against',
 ])
 
 /** Flags that may be given more than once; each value is kept. */
@@ -159,7 +164,7 @@ const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
   build: ['commit', 'partial', 'incremental', 'full', 'base'],
-  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow'],
+  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit'],
@@ -168,6 +173,7 @@ const ALLOWED: Record<Command, readonly string[]> = {
   begin: ['select'],
   run: ['label'],
   finish: ['build'],
+  verify: ['since'],
   gc: ['keep'],
   help: [],
 }
@@ -371,8 +377,8 @@ function checkPositional(
     }
     return
   }
-  if (command === 'run') {
-    if (exec.length === 0) throw new UsageError('run needs "-- <test command>"')
+  if (command === 'run' || command === 'verify') {
+    if (exec.length === 0) throw new UsageError(`${command} needs "-- <test command>"`)
     if (positional.length > 0) {
       throw new UsageError(`unexpected argument "${positional[0]}" (put the command after "--")`)
     }
@@ -506,6 +512,15 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   const keep = positiveIntOf(flags, 'keep')
   const patch = stringOf(flags, 'patch')
   const change = stringOf(flags, 'change')
+  const against = stringOf(flags, 'against')
+  if (against !== undefined) {
+    if (!flags.has('commit')) throw new UsageError('--against needs --commit <sha>')
+    // Line numbers in a patch belong to one map; the two maps may differ.
+    const refused = ['patch', 'change', 'emit-selection', 'emit-selection-dir', 'order', 'allow'].find(
+      (name) => flags.has(name) || repeated.has(name),
+    )
+    if (refused !== undefined) throw new UsageError(`--against does not take --${refused}`)
+  }
   const label = stringOf(flags, 'label')
   // It becomes part of a shard's file name.
   if (label !== undefined && !/^[\w-]+$/.test(label)) {
@@ -550,6 +565,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(change === undefined ? {} : { change }),
     ...(order === undefined ? {} : { order }),
     ...(label === undefined ? {} : { label }),
+    ...(against === undefined ? {} : { against }),
     ...(batch === undefined ? {} : { batch: resolve(cwd, batch) }),
     ...(emitSelection === undefined ? {} : { emitSelection: resolve(cwd, emitSelection) }),
     ...(emitSelectionDir === undefined ? {} : { emitSelectionDir: resolve(cwd, emitSelectionDir) }),

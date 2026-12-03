@@ -6,6 +6,7 @@
  * reads and writes a real shard, so these tests cover the whole bridge: selection
  * and diff → selection file → child environment → shard → map.
  */
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import {
   existsSync,
@@ -918,6 +919,81 @@ test.group('cbd begin, run, finish', () => {
         2,
       )
       assert.ok(a && spec && runner)
+    } finally {
+      cleanup()
+    }
+  })
+})
+
+test.group('cbd verify and select --against', () => {
+  const node = process.execPath
+
+  test('verify names a failing test the selection would have skipped', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const suite = join(root, '.cbd', 'suite.mjs')
+      const write = (title: string): void =>
+        writeFileSync(
+          suite,
+          "import { writeFileSync } from 'node:fs'\n" +
+            "const records = [{ type: 'shard', version: 2, commit: process.env.CBD_COMMIT, pid: 1, startedAt: 'T0' }, " +
+            `{ type: 'test', index: 0, title: ${JSON.stringify(title)}, file: null, status: 'failed', touches: [] }, ` +
+            "{ type: 'end', tests: 1, finishedAt: 'T1' }]\n" +
+            "writeFileSync(process.env.CBD_SHARD, records.map((r) => JSON.stringify(r)).join('\\n') + '\\n')\n" +
+            'process.exitCode = 1\n',
+        )
+      const verify = (): { code: number; missed: Array<{ title: string }> } => {
+        const answer = invoke(root, 'verify', '--format', 'json', '--', node, suite)
+        const report = JSON.parse(answer.out.join('\n')) as { missed: Array<{ title: string }> }
+        return { code: answer.code, missed: report.missed }
+      }
+
+      write('never recorded')
+      assert.deepEqual(verify(), { code: EXIT.error, missed: [{ file: null, title: 'never recorded' }] })
+
+      const selected = JSON.parse(invoke(root, 'select', '--format', 'json').out.join('\n')) as {
+        selected: Array<{ title: string }>
+      }
+      write(selected.selected[0]!.title)
+      const hit = invoke(root, 'verify', '--', node, suite)
+      assert.equal(existsSync(join(root, '.cbd', 'verify')), false)
+      // A record that names no file is matched by title.
+      assert.equal(hit.code, EXIT.ok, hit.out.join('\n') + hit.err.join('\n'))
+
+      writeFileSync(suite, 'process.exitCode = 1\n')
+      const silent = invoke(root, 'verify', '--', node, suite)
+      assert.equal(silent.code, EXIT.error)
+      assert.match(silent.err.join('\n'), /nothing was verified/)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('select --against shows what only one of two maps chooses', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      const first = repo.head()
+      execFileSync('git', ['commit', '--allow-empty', '-qm', 'second'], { cwd: root })
+      const second = repo.head()
+      const log = join(root, '.cbd', 'log.ndjson')
+      assert.equal(invoke(root, 'collect', '--no-select', '--', node, join(root, 'runner.mjs'), log, join(root, 'src/a.ts'), join(root, 'tests/a.spec.ts')).code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+
+      const answer = invoke(root, 'select', '--commit', first, '--against', second, '--format', 'json')
+      assert.equal(answer.code, EXIT.ok, answer.err.join('\n'))
+      const report = JSON.parse(answer.out.join('\n')) as {
+        since: string
+        base: { commit: string; selected: number }
+        against: { commit: string }
+        onlyBase: unknown[]
+        onlyAgainst: unknown[]
+      }
+      assert.deepEqual([report.since, report.base.commit, report.against.commit], [first, first, second])
+      assert.ok(report.base.selected > 0)
+      assert.equal(invoke(root, 'select', '--against', second).code, EXIT.usage)
     } finally {
       cleanup()
     }

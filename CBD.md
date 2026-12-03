@@ -1200,6 +1200,7 @@ cbd reaches <test-title> <file>[:<line>] [--file <test-file>]
 cbd stats [--commit <sha>]
 cbd verify --since <ref> -- <full test command>
       run the full suite, then report every failing test the selection would have skipped (a miss)
+cbd select --commit <a> --against <b>   what two maps choose for one change
 cbd begin / run / finish            one selection and one map over several commands
 cbd gc [--keep <n>]                 prune old shards and maps
 cbd mcp                             start the MCP server (stdio)
@@ -1208,8 +1209,8 @@ cbd mcp                             start the MCP server (stdio)
 Output follows one rule: **quiet by default, JSON on request.** A human or an agent gets one line
 per question; `--format json` gives everything.
 
-Implemented today: `build`, `select`, `explain`, `stats`, `collect` and `gc`, in
-`@spikedpunch/cbd-cli`. `reaches`, `verify` and `mcp` are not built yet, and the argument
+Implemented today: `build`, `select`, `explain`, `reaches`, `stats`, `verify`, `collect`, `begin`,
+`run`, `finish` and `gc`, in `@spikedpunch/cbd-cli`. `mcp` is not built yet, and the argument
 formats below `json` are not implemented either — selection reaches japa through the plugin and
 mocha through `auto`, not through `--tests` (see §7.1, §7.5). `collect` resolves the selection before it spawns the suite and passes
 the subset as a file named by `CBD_SELECTION`; a runner that does not read it runs the full suite,
