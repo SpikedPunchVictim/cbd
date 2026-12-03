@@ -298,12 +298,13 @@ const forgotten = [...held].filter((test) => !kept.has(test))
 if (forgotten.length > 0) throw new Error(`miss-check: a plain build forgot ${forgotten.join('; ')}`)
 
 // One update, last so that nothing later hides what it loses: it touches a file
-// without running what that file does at load, and adds a test the selection
-// cannot name.
+// without running what that file does at load, adds a test the selection cannot
+// name, and renames one, which must leave nothing in doubt.
 change('src/boot.ts', 'return n * 2', 'return n + n')
+change('tests/boot-call.spec.ts', "test('plain doubles'", "test('plain doubles a number'")
 change('tests/math.spec.ts', 'import { add, clamp, multiply }', 'import { add, clamp, factorial, multiply }')
 write('tests/math.spec.ts', `${readFileSync(join(root, 'tests/math.spec.ts'), 'utf8')}\ntest('factorial multiplies down', () => {\n  assert.equal(factorial(4), 24)\n})\n`)
-save('edit plain, add a test')
+save('edit plain, add a test, rename one')
 // An update that ran every spec would repair whatever it lost.
 if (record() === specs().length) throw new Error('miss-check: the update did not narrow')
 cbdCli('finish')
