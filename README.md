@@ -17,8 +17,8 @@ reason. It never silently skips a test.
   reflects what ran, including code reached at runtime through imports no static tool can see.
 - **Per-test attribution at function granularity**, mapped back to original TypeScript via source
   maps.
-- **Safe by default.** A change the map cannot place escalates to a full run. Failed tests are not
-  trusted as green windows. A stale shard is refused rather than misattributed.
+- **Safe by default.** A change the map cannot place escalates to a full run. A failed test's
+  coverage is not trusted, so it is named in every selection until a recording shows it passing. A stale shard is refused rather than misattributed.
 - **Framework-neutral.** The core has no test-framework dependency; thin adapters translate lifecycle
   events into four calls (`runStart`, `testStart`, `testEnd`, `runEnd`).
 - **In-process and out-of-process code.** The same mechanism can instrument a server the suite talks

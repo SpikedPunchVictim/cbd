@@ -1476,3 +1476,25 @@ test('loadMap still reads a version 1 map and refuses a newer one', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('carryMap keeps a failed test owed until a run reports it', () => {
+  const build = (commit: string, status?: 'passed' | 'failed') =>
+    mergeShards(
+      [shard('s', status === undefined ? [] : [testRecord('breaks', [ref(A, 'add@0', 1, 3)], status)])],
+      { commit },
+    )
+  const green = build('c1', 'passed')
+
+  const failedAgain = carryMap(green, build('c2', 'failed'), new Set())
+  assert.deepEqual(failedAgain.tests, [], 'the stale green entry is not carried')
+  assert.deepEqual(failedAgain.nonGreen, [{ file: null, title: 'breaks' }])
+  assert.equal(failedAgain.partial, undefined, 'it is selected by name, so no file is poisoned')
+
+  const notRun = carryMap(failedAgain, build('c3'), new Set())
+  assert.deepEqual(notRun.nonGreen, [{ file: null, title: 'breaks', carried: true }])
+  assert.deepEqual(select(notRun, []).owed, notRun.nonGreen)
+
+  const fixed = carryMap(notRun, build('c4', 'passed'), new Set())
+  assert.equal(fixed.nonGreen, undefined)
+  assert.equal(select(fixed, []).owed, undefined)
+})

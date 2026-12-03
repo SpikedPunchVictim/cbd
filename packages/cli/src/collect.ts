@@ -221,6 +221,8 @@ function buildAfterRun(
       // make every later selection miss the rest. The map the selection read is
       // the base the skipped tests are carried from.
       ...(options.incremental || plan.titles !== undefined ? { incremental: true } : {}),
+      // `--no-select` records the whole suite on purpose: nothing to carry.
+      ...(options.select || options.incremental ? {} : { full: true }),
       ...(base === undefined ? {} : { base }),
     })
     out(

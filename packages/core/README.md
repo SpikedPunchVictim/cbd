@@ -114,7 +114,8 @@ The core refuses to guess:
 
 - a changed file the map has not seen escalates to `mode: all`;
 - a shard whose recorded bytes no longer match the file is refused (`StaleShardError`);
-- a failed test's window does not enter the map;
+- a failed test's window does not enter the map; the map lists it, and every subset selection names
+  it until a recording shows it passing or its file is gone;
 - `@between` and `@teardown` activity is unattributable and runs everything unless configured
   otherwise;
 - stale or dirty maps warn, and escalate under `strict`.

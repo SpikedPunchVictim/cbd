@@ -33,6 +33,13 @@ export interface FunctionEntry {
   tests: number[]
 }
 
+export interface NonGreenTest {
+  file: string | null
+  title: string
+  ordinal?: number
+  carried?: true
+}
+
 export interface TestEntry {
   /**
    * Canonical, runner-neutral id: `<file>::<title>`.
@@ -115,13 +122,16 @@ export interface CoverageMap {
    */
   readGroups?: ReadGroup[]
   /**
-   * Tests whose recorded outcome was a failure, by identity alone.
+   * Tests owed a run, by identity alone. Every subset selection names them until a
+   * recording shows them passing.
    *
-   * A failed test's window is not trustworthy, so it is never in `tests` and has no
-   * touches; selection does not read this. It exists so the history of maps can say
-   * a test failed at a commit (`cbd flaky`).
+   * Without `carried`: the test failed in this build's run. Its window is not
+   * trustworthy, so it is never in `tests` and has no touches. With `carried`: an
+   * incremental build brought it forward without an outcome — an earlier failure, or
+   * a test the change selected that did not run (its entry in `tests`, if any, is
+   * stale). Nothing was observed at this commit, so `cbd flaky` ignores it.
    */
-  nonGreen?: Array<{ file: string | null; title: string; ordinal?: number }>
+  nonGreen?: NonGreenTest[]
   /**
    * Tests that declared an invisible dependency, by the reason they gave.
    *
@@ -852,10 +862,41 @@ export function carryMap(
     file: string,
     range: { start: number; end: number },
   ) => { start: number; end: number } | null,
+  due: ReadonlySet<number> = new Set(),
 ): CoverageMap {
   const keyOf = (test: TestEntry): string =>
     `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
-  const nextKeys = new Set(next.tests.map(keyOf))
+  const identity = (test: { file: string | null; title: string; ordinal?: number }): string =>
+    `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
+  // A test that failed in the new run was re-run: its green base entry is stale,
+  // and `nonGreen` is what keeps it selected.
+  const nextKeys = new Set([...next.tests.map(keyOf), ...(next.nonGreen ?? []).map(identity)])
+  const owed = new Map<string, NonGreenTest>()
+  const owe = ({ file, title, ordinal }: NonGreenTest): void => {
+    const entry: NonGreenTest = {
+      file,
+      title,
+      ...(ordinal === undefined || ordinal === 0 ? {} : { ordinal }),
+      carried: true,
+    }
+    if (!nextKeys.has(identity(entry))) owed.set(identity(entry), entry)
+  }
+  for (const entry of base.nonGreen ?? []) owe(entry)
+  // A test the change selects that reported nothing has evidence nobody has checked
+  // against the change. The exception is a spec that was edited and did run: a
+  // title missing from it was renamed or deleted.
+  const ranFiles = new Set(
+    [...next.tests, ...(next.nonGreen ?? [])].map((test) => test.file),
+  )
+  for (const index of due) {
+    const test = base.tests[index]
+    if (test === undefined) continue
+    if (test.file !== null && changed.has(test.file) && ranFiles.has(test.file)) continue
+    owe(test)
+  }
+  const stillOwed = [...(next.nonGreen ?? []), ...owed.values()].sort(
+    (a, b) => a.title.localeCompare(b.title) || (a.file ?? '').localeCompare(b.file ?? ''),
+  )
 
   const addTo = (map: Map<number, Set<string>>, index: number, value: string): void => {
     let set = map.get(index)
@@ -1141,7 +1182,7 @@ export function carryMap(
     tests,
     files,
     ...(Object.keys(opaque).length === 0 ? {} : { opaque }),
-    ...(next.nonGreen === undefined ? {} : { nonGreen: next.nonGreen }),
+    ...(stillOwed.length === 0 ? {} : { nonGreen: stillOwed }),
     reads: merge(next.reads, readByTest),
     dirReads: merge(next.dirReads, dirByTest),
     ...(readGroups.length === 0 ? {} : { readGroups }),

@@ -3,6 +3,28 @@
 All packages share a version. Dates are release dates; the working tree is `unreleased`
 until a tag is pushed and the publish workflow runs.
 
+## 1.0.0 — unreleased
+
+- **A test that failed at recording is part of every selection until it passes.** The map listed a
+  failed test in `nonGreen`, which selection never read, so a selected run could pass while a test
+  reaching the changed code was still failing. A subset selection now names these tests
+  (`selection.failed`, and in the emitted selection file), an incremental build carries them forward
+  (marked `carried`, which `cbd flaky` does not count as a failure at that commit), and an entry is
+  dropped once the test passes or its file is deleted. A renamed or deleted test in a file that still
+  exists stays listed until a full build.
+- **A test that failed when re-run is no longer carried as passing.** An incremental build counted
+  only passing tests as re-run, so the map could hold the same test as green and failed at once.
+
+- **A test the change selected that did not run stays selected.** An incremental build carried it
+  with evidence nothing had checked against the change, so a cancelled command could hide it from
+  every later selection. The build now asks what the base map selects for the diff and keeps any of
+  those tests that reported nothing in `nonGreen` until they run. A title missing from an edited spec
+  that did run is taken as renamed or deleted.
+- **A plain `cbd build` of an incomplete run carries forward instead of forgetting.** When a spec the
+  nearest map knows is still on disk and reported nothing, the build is incremental. `--full` (the
+  library's `full`) builds from the shards alone, and `collect --no-select` does so. A run that
+  filtered tests inside a spec is not detected; pass `--incremental` for it.
+
 ## 0.2.0 — 2026-11-20
 
 - **A shard with a record after its end record, or the same test identity twice, is refused.** A

@@ -58,6 +58,8 @@ export interface ParsedArgs {
   allowRemote: boolean
   /** `build`/`collect`: carry untouched tests forward from an earlier map. */
   incremental: boolean
+  /** `build`: use these shards alone, even if the run looks incomplete. */
+  full: boolean
   /** The map commit to carry from; defaults to the nearest map. */
   base?: string
   /** `reaches`: disambiguates a bare test title that occurs in more than one file. */
@@ -132,6 +134,7 @@ const BOOLEAN_FLAGS = new Set([
   'select',
   'build',
   'incremental',
+  'full',
   'allow-remote',
 ])
 
@@ -140,7 +143,7 @@ const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 
 const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
-  build: ['commit', 'partial', 'incremental', 'base'],
+  build: ['commit', 'partial', 'incremental', 'full', 'base'],
   select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
@@ -520,6 +523,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     select: flags.get('select') !== false,
     build: flags.get('build') !== false,
     incremental: flags.get('incremental') === true,
+    full: flags.get('full') === true,
     exec,
     positional,
   }

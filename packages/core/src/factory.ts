@@ -112,6 +112,11 @@ export interface BuildOptions {
   incremental?: boolean
   /** The map commit to carry from. Only meaningful with `incremental`. */
   base?: string
+  /**
+   * Build from these shards alone. Without it, a build whose shards leave out a
+   * spec the nearest map knows carries from that map, as `incremental` does.
+   */
+  full?: boolean
 }
 
 export interface BuildResult {
@@ -762,7 +767,20 @@ export function createCbd(configured: CbdConfig): Cbd {
       })
       let out = map
       let incremental: BuildResult['incremental']
-      if (options.incremental === true) {
+      // A plain build of an incomplete run would forget every test that did not
+      // run, so it carries too: when a spec the earlier map knows, still on disk,
+      // reported nothing.
+      let carry = options.incremental === true
+      if (!carry && options.full !== true) {
+        const previous = nearestMapCommit(root, stateDir, mapsDir, commit)
+        if (previous !== undefined) {
+          const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
+          carry = readMap(previous).map.tests.some(
+            (test) => test.file !== null && !ran.has(test.file) && existsSync(test.file),
+          )
+        }
+      }
+      if (carry) {
         const base =
           options.base ??
           nearestMapCommit(root, stateDir, mapsDir, commit)
@@ -787,10 +805,21 @@ export function createCbd(configured: CbdConfig): Cbd {
             // drops that evidence instead of resurrecting it.
             if (change.from !== undefined) changed.add(change.from)
           }
-          out = carryMap(earlier.map, map, changed, (file, range) => {
-            const fileEdits = edits.get(file)
-            return fileEdits === undefined ? null : relocateRange(fileEdits, range)
-          })
+          // What the run was due to execute, by the same rules `select` applies.
+          const { selection } = cbd.select({ commit: base })
+          const due = new Set(
+            selection.mode === 'all' ? earlier.map.tests.keys() : selection.tests,
+          )
+          out = carryMap(
+            earlier.map,
+            map,
+            changed,
+            (file, range) => {
+              const fileEdits = edits.get(file)
+              return fileEdits === undefined ? null : relocateRange(fileEdits, range)
+            },
+            due,
+          )
           incremental = {
             base,
             carried: out.carried?.tests ?? 0,
@@ -971,9 +1000,29 @@ export function createCbd(configured: CbdConfig): Cbd {
           : { warnings: [...base.warnings, ...stale, ...emitChecked.warnings] }),
         ...(emitChecked.notes.length === 0 ? {} : { notes: emitChecked.notes }),
       }
-      const selected = selection.tests
+      // A test whose file is gone cannot run again; naming it would only make a
+      // runner report that nothing matched.
+      const owed = (selection.owed ?? []).filter(
+        (entry) => entry.file === null || existsSync(entry.file),
+      )
+      if (owed.length > 0) selection.owed = owed
+      else delete selection.owed
+      const indexed = selection.tests
         .map((index) => loaded.map.tests[index])
         .filter((entry): entry is TestEntry => entry !== undefined)
+      const identity = (test: { file: string | null; title: string; ordinal?: number }): string =>
+        `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
+      const named = new Set(indexed.map(identity))
+      const selected = [
+        ...indexed,
+        ...owed
+          .filter((entry) => !named.has(identity(entry)))
+          .map(({ file, title, ordinal }): TestEntry => ({
+            file,
+            title,
+            ...(ordinal === undefined ? {} : { ordinal }),
+          })),
+      ]
       const duration = (entry: TestEntry): number => entry.durationMs ?? 0
       const chosen = selection.mode === 'all' ? loaded.map.tests : selected
       return {

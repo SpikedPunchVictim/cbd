@@ -24,7 +24,13 @@ import { intersects, type Change, type LineRange } from './changes.js'
 import { testId } from './contract.js'
 import { hashEnvValue } from './env.js'
 import { matchesAnyGlob } from './glob.js'
-import { testsListing, testsReading, type CoverageMap, type FunctionEntry } from './map.js'
+import {
+  testsListing,
+  testsReading,
+  type CoverageMap,
+  type FunctionEntry,
+  type NonGreenTest,
+} from './map.js'
 import type { TouchRef } from './shard.js'
 
 export type AllWhy =
@@ -98,6 +104,12 @@ export interface Selection {
   reasons: Reason[]
   /** Indices into `map.tests`. Empty when `mode` is 'all'. */
   tests: number[]
+  /**
+   * Tests owed a run whatever changed (`map.nonGreen`): they failed, or were due
+   * and did not run. Named by identity, not by index. Absent when there are none
+   * or `mode` is 'all'.
+   */
+  owed?: NonGreenTest[]
   /** Changed files the map could not answer for. */
   unmapped: string[]
   /** Changed files the map knows no test reaches. */
@@ -1128,6 +1140,7 @@ export function select(
     mode: forced ? 'all' : 'subset',
     reasons,
     tests: forced ? [] : orderTests(selected, reasons, config.order),
+    ...(forced || map.nonGreen === undefined ? {} : { owed: map.nonGreen }),
     unmapped: [...new Set(unmapped)].sort(),
     untested: [...new Set(untested)].sort(),
     ignored: [...new Set(ignored)].sort(),

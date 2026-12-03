@@ -68,6 +68,7 @@ export {
   type MapBuildOptions,
   type ReachedFunction,
   type ReadGroup,
+  type NonGreenTest,
   type TestEntry,
 } from './map.js'
 

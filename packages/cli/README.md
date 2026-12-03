@@ -48,6 +48,9 @@ test command exits non-zero builds no map and says so, leaving any existing map 
 failed tests are not recorded as passing, and a map without them would stop selecting them. `--no-select` records the full suite
 and builds from that alone.
 
+A plain `cbd build` whose shards leave out a spec the nearest map knows is incremental too, so an
+unfinished run forgets nothing. `cbd build --full` builds from the shards alone.
+
 The adapters are inert unless `CBD_SHARD` is set, so the same `test` script works for ordinary runs
 and for `cbd collect`.
 

@@ -341,6 +341,7 @@ export function titlesFor(selection: Selection, map: CoverageMap): string[] {
     const entry = map.tests[index]
     if (entry !== undefined) titles.push(entry.title)
   }
+  for (const entry of selection.owed ?? []) titles.push(entry.title)
   return titles
 }
 
