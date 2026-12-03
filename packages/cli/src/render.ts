@@ -112,11 +112,15 @@ export function summaryLines(result: SelectResult): string[] {
       .map(([kind, count]) => `${kind} ${String(count)}`)
       .join(', ') || 'none'
   const map = `${short(result.map.commit)}, ${behind(result.map.distance)}${result.map.dirty ? ', dirty' : ''}`
+  // An owed test that never passed is in the subset but not in the map.
+  const unmapped =
+    result.selection.mode === 'all' ? 0 : result.selected.length - result.selection.tests.length
   return [
     `mode: ${result.selection.mode}`,
     result.selection.mode === 'all'
       ? `selected: all ${String(result.map.tests)}`
-      : `selected: ${String(result.selected.length)} of ${String(result.map.tests)}`,
+      : `selected: ${String(result.selected.length - unmapped)} of ${String(result.map.tests)}` +
+        (unmapped === 0 ? '' : `, plus ${String(unmapped)} owed that the map does not hold`),
     `reasons: ${reasons}`,
     `warnings: ${String(result.selection.warnings.length)}`,
     `ignored: ${String(result.selection.ignored.length)}`,

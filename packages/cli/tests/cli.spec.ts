@@ -360,12 +360,22 @@ test.group('cbd select', () => {
 
   test('--format summary counts owed tests as a reason', () => {
     const lines = summaryLines({
-      selection: { mode: 'subset', reasons: [], owed: [{ title: 'fails', file: null }], warnings: [], ignored: [] },
+      selection: { mode: 'subset', tests: [0], reasons: [], owed: [{ title: 'fails', file: null }], warnings: [], ignored: [] },
       selected: [{}],
       map: { commit: 'a'.repeat(40), distance: 0, dirty: false, tests: 2 },
       estimate: { known: false },
     } as unknown as Parameters<typeof summaryLines>[0])
     assert.equal(lines[2], 'reasons: owed 1')
+  })
+
+  test('--format summary counts owed tests the map does not hold apart from its own', () => {
+    const lines = summaryLines({
+      selection: { mode: 'subset', tests: [0, 1], reasons: [], owed: [{ title: 'new', file: null }], warnings: [], ignored: [] },
+      selected: [{}, {}, {}],
+      map: { commit: 'a'.repeat(40), distance: 0, dirty: false, tests: 2 },
+      estimate: { known: false },
+    } as unknown as Parameters<typeof summaryLines>[0])
+    assert.equal(lines[1], 'selected: 2 of 2, plus 1 owed that the map does not hold')
   })
 
   test('--format summary answers in a few lines', () => {
