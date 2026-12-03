@@ -1027,6 +1027,51 @@ test.group('cbd verify and select --against', () => {
     }
   })
 
+  test('verify gives no verdict when a spec the selection skips recorded nothing and the run failed', () => {
+    const { repo, root, a, spec, cleanup } = prepared()
+    try {
+      const other = join(root, 'tests/other.spec.ts')
+      repo.write('tests/other.spec.ts', '// other\n')
+      const commit = repo.commit('other')
+      // Rewrites the fixture's shard for the new commit, with a second spec beside it.
+      writeFileSync(
+        join(root, '.cbd', 'shards', 'run.ndjson'),
+        shardText(commit, [
+          { title: 'adds', file: spec, touches: [[a, 'add@0', 1, 3]] },
+          { title: 'other', file: other, touches: [[other, 'helper@0', 1, 1]] },
+        ]),
+      )
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const suite = join(root, '.cbd', 'suite.mjs')
+      const verify = (...alsoRan: string[]) => {
+        const records = [
+          { type: 'shard', version: 2, pid: 1, startedAt: 'T0' },
+          { type: 'test', index: 0, title: 'adds', file: spec, status: 'failed', touches: {} },
+          ...alsoRan.map((file) => ({ type: 'test', index: 1, title: 'other', file, status: 'passed', touches: {} })),
+          { type: 'end', tests: 1 + alsoRan.length, finishedAt: 'T1' },
+        ]
+        writeFileSync(
+          suite,
+          "import { writeFileSync } from 'node:fs'\n" +
+            `const records = ${JSON.stringify(records)}\n` +
+            'records[0].commit = process.env.CBD_COMMIT\n' +
+            "writeFileSync(process.env.CBD_SHARD, records.map((r) => JSON.stringify(r)).join('\\n') + '\\n')\n" +
+            'process.exitCode = 1\n',
+        )
+        return invoke(root, 'verify', '--', node, suite)
+      }
+
+      const unknown = verify()
+      assert.equal(unknown.code, EXIT.error)
+      assert.match(unknown.err.join('\n'), /nothing was verified.*other\.spec\.ts/s)
+      const known = verify(other)
+      assert.equal(known.code, EXIT.ok, known.out.join('\n') + known.err.join('\n'))
+    } finally {
+      cleanup()
+    }
+  })
+
   test('select --against shows what only one of two maps chooses', () => {
     const { repo, root, cleanup } = prepared()
     try {

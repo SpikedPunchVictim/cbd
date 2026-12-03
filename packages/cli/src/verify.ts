@@ -6,9 +6,9 @@
  * change side by side.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { createCbd, headCommit, type CbdConfig, type SelectResult } from '@spikedpunch/cbd'
+import { createCbd, headCommit, loadMap, type CbdConfig, type SelectResult } from '@spikedpunch/cbd'
 import { parseShard } from '@spikedpunch/cbd/adapter'
 import { childEnv, collectShardName, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
@@ -55,7 +55,11 @@ export interface VerifyOptions {
 interface Suite {
   status: number
   /** Parses what the run recorded; throws when its outcomes cannot be known. */
-  outcomes(): Array<{ file: string | null; title: string; status: string }>
+  outcomes(): {
+    ran: Array<{ file: string | null; title: string; status: string }>
+    /** Every test file the recording says anything about. */
+    reported: Set<string>
+  }
   remove(): void
 }
 
@@ -85,6 +89,7 @@ function runSuite(options: VerifyOptions): Suite {
     remove,
     outcomes() {
       const ran: Array<{ file: string | null; title: string; status: string }> = []
+      const reported = new Set<string>()
       for (const name of readdirSync(dir).filter((entry) => entry.endsWith('.ndjson'))) {
         const path = join(dir, name)
         const records = parseShard(readFileSync(path, 'utf8'), path, { allowIncomplete: true })
@@ -93,13 +98,16 @@ function runSuite(options: VerifyOptions): Suite {
           throw new Error('cbd: a recording was cut short; nothing was verified')
         }
         for (const record of records) {
-          if (record.type === 'test' && record.status !== 'skipped') ran.push(record)
+          if (record.type === 'declared') reported.add(record.file)
+          if (record.type !== 'test') continue
+          if (record.file !== null) reported.add(record.file)
+          if (record.status !== 'skipped') ran.push(record)
         }
       }
       if (ran.length === 0) {
         throw new Error('cbd: the command recorded no tests; nothing was verified')
       }
-      return ran
+      return { ran, reported }
     },
   }
 }
@@ -110,7 +118,7 @@ function judge(
   suite: Suite,
 ): { result: VerifyResult; lines: string[] } {
   const { selection, selected } = chosen
-  const ran = suite.outcomes()
+  const { ran, reported } = suite.outcomes()
   const failed = ran
     .filter((test) => test.status === 'failed')
     .map(({ file, title }) => ({ file, title }))
@@ -132,6 +140,23 @@ function judge(
             ? !titles.has(test.title)
             : !keys.has(key(test)) && !whole.has(test.file),
         )
+  // A file that fails to load leaves no record at all. In a failed run, one the map
+  // knows and the selection would skip may hold the miss.
+  if (suite.status !== EXIT.ok && selection.mode !== 'all' && missed.length === 0) {
+    const { stateDir, mapsDir } = options.config
+    const { map } = loadMap(options.root, chosen.map.commit, stateDir, mapsDir)
+    const run = new Set([...whole, ...selected.map((test) => test.file)])
+    const silent = [...new Set(map.tests.map((test) => test.file))].filter(
+      (file): file is string =>
+        file !== null && !reported.has(file) && !run.has(file) && existsSync(file),
+    )
+    if (silent.length > 0) {
+      throw new Error(
+        `cbd: the command failed and ${plural(silent.length, 'test file')} the map knows ` +
+          `recorded nothing, so nothing was verified: ${silent.map((f) => shown(options.root, f)).join(', ')}`,
+      )
+    }
+  }
   const result: VerifyResult = {
     mode: selection.mode,
     selected: selection.mode === 'all' ? ran.length : selected.length,

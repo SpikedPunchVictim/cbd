@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- `verify` no longer reports nothing missed when the command failed and a skipped test file recorded
+  nothing, as one that fails to load does.
+
 - `collect --require-selected` and `finish --require-selected` fail the command when a selected test
   did not run.
 

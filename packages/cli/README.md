@@ -193,7 +193,8 @@ pnpm exec cbd verify --since origin/main -- pnpm test
 ```
 
 Exit `0` means no failing test was left out; `1` means one was, or that nothing could be verified (no
-test recorded, a recording cut short, or a failing command with no recorded test failure). A test
+test recorded, a recording cut short, a failing command with no recorded test failure, or a failing
+command where a test file the map knows and the selection skips recorded nothing). A test
 that fails whatever the change is reported too. It builds no map. With `--format json` the command's
 stdout goes to stderr, and the report is `{ mode, selected, ran, failed, missed }`.
 
