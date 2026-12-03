@@ -5,6 +5,10 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`requireClean` keeps uncommitted work out of a shared map.** With it, `cbd build` refuses and
+  names the dirty files. An uncommitted edit outside the root that the recording ran now marks a map
+  dirty too; before, only changes under the root did, and reverting such an edit left no diff.
+
 - **A renamed or deleted test is no longer owed a run for ever.** `cbd-japa`, `cbd-vitest`,
   `cbd-jest` and `cbd-mocha` now name every test each spec file declares, and a build that carries
   forward drops an owed test its spec no longer declares. A test that only did not run stays owed.

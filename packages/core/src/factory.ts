@@ -87,6 +87,12 @@ export interface CbdConfig {
   granularity?: 'test' | 'group'
   /** `cbd collect` fails, and builds nothing, when the run records no service shard. */
   requireService?: boolean
+  /**
+   * `build` refuses, naming the files, when anything the map depends on has
+   * uncommitted changes. For a shared `mapsDir`, where every worktree at that
+   * commit would read the map.
+   */
+  requireClean?: boolean
 }
 
 export interface BuildOptions {
@@ -450,45 +456,15 @@ export function nearestMapCommit(
 }
 
 /**
- * Whether the tree under this root has changes that are not the state directory.
- *
- * `.cbd` is a build artifact and normally gitignored; counting its untracked files
- * as a dirty tree would mark a clean recording dirty and warn on every selection.
- *
- * The pathspec scopes the answer to the project root: for a subdirectory root a
- * change in another package cannot affect this map. `git status` reports what it
- * does relative to the repository root regardless of the working directory, so the
- * root's own prefix is stripped before the state-directory comparison.
- */
-function dirtyTree(root: string, stateDir: string): boolean {
-  try {
-    const out = git(root, ['status', '--porcelain', '--', '.'])
-    // Strip the line ending, not whitespace: a path may end in a space.
-    const top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
-    const prefix = gitRelative(top, root)
-    const state = stateDir.replace(/^\.\//, '').replace(/\/+$/, '')
-    return out.split('\n').some((line) => {
-      if (line.trim() === '') return false
-      const path = line.slice(3)
-      const local =
-        prefix === '' || !path.startsWith(`${prefix}/`) ? path : path.slice(prefix.length + 1)
-      return !local.startsWith(`${state}/`)
-    })
-  } catch {
-    return false
-  }
-}
-
-/**
- * The files that differ from HEAD under this root, absolute, untracked ones
- * included and the state and maps directories excluded.
+ * The files that differ from HEAD anywhere in the repository, absolute, untracked
+ * ones included and the state and maps directories excluded.
  *
  * A rename lists both paths: the old one is gone and the new one is not in the
  * commit, and either may have evidence recorded against it.
  */
 function dirtyFiles(root: string, stateDir: string, mapsDir: string | undefined): string[] {
   try {
-    const out = git(root, ['status', '--porcelain', '-z', '--untracked-files=all', '--', '.'])
+    const out = git(root, ['status', '--porcelain', '-z', '--untracked-files=all'])
     const top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
     const stateRoot = resolve(root, stateDir)
     const mapsRoot = mapsDir === undefined ? stateRoot : resolve(root, mapsDir)
@@ -885,10 +861,9 @@ export function createCbd(configured: CbdConfig): Cbd {
         )
       }
 
+      const uncommitted = dirtyFiles(root, stateDir, mapsDir)
       const map = buildMap(inputs, {
         commit,
-        dirty: dirtyTree(root, stateDir),
-        dirtyFiles: dirtyFiles(root, stateDir, mapsDir),
         includeNonGreen: options.includeNonGreen === true,
         mayBeGone: (path) => gitIgnores(root, path),
         scan: options.scan ?? scanFromEnv(),
@@ -903,6 +878,17 @@ export function createCbd(configured: CbdConfig): Cbd {
         keepDir: (path) => inside(path, root),
       })
       const unseenCode = markUnseenCode(root, stateDir, map)
+      // Dirty is anything changed under the root, or outside it and run here: a
+      // sibling package's edit is part of what was recorded.
+      const executed = new Set([
+        ...map.seen,
+        ...Object.keys(map.files),
+        ...map.load.map((entry) => entry[0]),
+        ...map.tests.flatMap((entry) => entry.file ?? []),
+      ])
+      const dirtied = uncommitted.filter((file) => inside(file, root) || executed.has(file))
+      map.dirty = dirtied.length > 0
+      if (map.dirty) map.dirtyFiles = dirtied
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
@@ -979,6 +965,15 @@ export function createCbd(configured: CbdConfig): Cbd {
             partial: out.partial?.length ?? 0,
           }
         }
+      }
+      if (config.requireClean === true && out.dirty === true) {
+        const named = (out.dirtyFiles ?? []).map((file) => relative(root, file))
+        throw new Error(
+          'cbd: requireClean is set and this map would describe uncommitted changes' +
+            (named.length === 0 ? '' : `: ${named.slice(0, 10).join(', ')}`) +
+            (named.length > 10 ? ` and ${String(named.length - 10)} more` : '') +
+            '. Commit or stash, record again, and build.',
+        )
       }
       const saved = saveMap(root, out, stateDir, mapsDir)
       return {

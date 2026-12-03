@@ -141,6 +141,11 @@
       "type": "string",
       "description": "Directory holding one subdirectory per commit, instead of <stateDir>/maps. An absolute path lets worktrees and review sandboxes share one set of maps."
     },
+    "requireClean": {
+      "type": "boolean",
+      "default": false,
+      "description": "build refuses, naming the files, when the map would describe uncommitted changes. For a mapsDir shared between worktrees."
+    },
     "requireService": {
       "type": "boolean",
       "default": false,

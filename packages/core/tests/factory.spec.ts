@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -344,6 +345,56 @@ test.group('createCbd', () => {
       assert.deepEqual(record(['other', 'new'], ['other', 'new']), [])
     } finally {
       cleanup()
+    }
+  })
+
+  test('requireClean refuses a build over uncommitted changes and names them', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root, requireClean: true })
+      assert.equal(existsSync(cbd.build().path), true)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      writeShard(
+        repo.root,
+        'run.ndjson',
+        shardText(commit, [
+          { title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] },
+          { title: 'reads', file: spec, touches: [ref(a, 'add@0', 1, 3)] },
+        ]),
+      )
+      assert.throws(() => cbd.build(), /requireClean.*src[\\/]a\.ts/s)
+      assert.equal(createCbd({ root: repo.root }).build().tests, 2)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('an uncommitted sibling edit dirties a map that depends on it, and only then', () => {
+    const repo = tempRepo()
+    try {
+      const top = realpath(repo.root)
+      const root = join(top, 'pkg')
+      const lib = join(top, 'lib/add.js')
+      const spec = join(root, 'add.spec.js')
+      const source = 'export function add(a, b) {\n  return a + b\n}\n'
+      repo.write('lib/add.js', source)
+      repo.write('other/readme.js', 'one\n')
+      repo.write('pkg/add.spec.js', "import '../lib/add.js'\n")
+      repo.write('.gitignore', '.cbd/\n')
+      const commit = repo.commit('base')
+      const cbd = createCbd({ root })
+      const dirty = (): boolean => {
+        const shard = shardText(commit, [{ title: 'adds', file: spec, touches: [ref(lib, 'add@0', 1, 3)] }])
+        writeShard(root, 'run.ndjson', shard)
+        cbd.build()
+        return loadMap(root, commit).map.dirty === true
+      }
+      repo.write('other/readme.js', 'two\n')
+      assert.equal(dirty(), false)
+      repo.write('lib/add.js', source.replace('a + b', 'b + a'))
+      assert.equal(dirty(), true)
+    } finally {
+      repo.cleanup()
     }
   })
 
