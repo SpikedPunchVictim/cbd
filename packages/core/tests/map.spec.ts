@@ -558,7 +558,7 @@ test('carryMap keeps a read dependency when the read file changed', () => {
 test('the map records which shards produced it', () => {
   const map = mergeShards([shard('one.jsonl', [])], { commit: 'c0ffee' })
   assert.deepEqual(map.shards, ['one.jsonl'])
-  assert.equal(map.version, 2)
+  assert.equal(map.version, 3)
   assert.equal(map.commit, 'c0ffee')
 })
 
@@ -1494,7 +1494,7 @@ test('carryMap: a group member re-recorded by the new build is not poison', () =
   assert.deepEqual(testsReading(carried, '/repo/data.json'), [1])
 })
 
-test('group paths are stored relative and resolved on load; the version is 2', () => {
+test('group paths are stored relative and resolved on load; the version is 3', () => {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-map-groups-')))
   try {
     const data = join(root, 'data.json')
@@ -1511,7 +1511,7 @@ test('group paths are stored relative and resolved on load; the version is 2', (
       version: number
       readGroups: Array<{ tests: number[]; reads: string[]; dirReads: string[] }>
     }
-    assert.equal(stored.version, 2)
+    assert.equal(stored.version, 3)
     assert.deepEqual(stored.readGroups, [{ tests: [0, 1], reads: ['data.json'], dirReads: ['specs'] }])
     const loaded = loadMap(root, 'c0ffee')
     assert.deepEqual(testsReading(loaded.map, data), [0, 1])
@@ -1520,14 +1520,13 @@ test('group paths are stored relative and resolved on load; the version is 2', (
   }
 })
 
-test('loadMap still reads a version 1 map and refuses a newer one', () => {
+test('loadMap refuses a map from before 1.0.0 and a newer one', () => {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-map-version-')))
   try {
     const built = mergeShards([shard('s1', [testRecord('a', [])])], { commit: 'c0ffee' })
-    for (const [version, ok] of [[1, true], [3, false]] as const) {
+    for (const version of [2, 4]) {
       saveMap(root, { ...built, version })
-      if (ok) loadMap(root, 'c0ffee')
-      else assert.throws(() => loadMap(root, 'c0ffee'), /version 3/)
+      assert.throws(() => loadMap(root, 'c0ffee'), new RegExp(`version ${String(version)}, expected 3`))
     }
   } finally {
     rmSync(root, { recursive: true, force: true })

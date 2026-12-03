@@ -38,6 +38,7 @@ import {
   testsForFunction,
   testsForLine,
   mapPath,
+  isOutdatedMap,
   type CoverageMap,
   type LoadedMap,
   type TestEntry,
@@ -562,11 +563,9 @@ export function nearestMapCommit(
     candidates = [head]
   }
   for (const candidate of candidates) {
-    if (
-      candidate !== '' &&
-      candidate !== exclude &&
-      existsSync(mapPath(canonical, candidate, stateDir, mapsDir))
-    ) {
+    const path = mapPath(canonical, candidate, stateDir, mapsDir)
+    // An outdated map is passed over, so the next recording replaces it.
+    if (candidate !== '' && candidate !== exclude && existsSync(path) && !isOutdatedMap(path)) {
       return candidate
     }
   }
@@ -915,7 +914,7 @@ export function createCbd(configured: CbdConfig): Cbd {
     const head = headCommit(root)
     throw new Error(
       `cbd: no map in the last 200 commits of ${head} (looked under ${mapsDir === undefined ? join(root, stateDir, 'maps') : resolve(root, mapsDir)}).` +
-        ' Record a run and build the map first.',
+        ' Record a run and build the map first. A map built before 1.0.0 is not read.',
     )
   }
 

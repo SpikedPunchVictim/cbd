@@ -21,7 +21,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
-import { createCbd } from '../src/factory.js'
+import { createCbd, nearestMapCommit } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
 import type { Selection } from '../src/select.js'
@@ -261,6 +261,27 @@ test.group('createCbd', () => {
       } finally {
         cleanup()
       }
+    }
+  })
+
+  test('a map from before 1.0.0 counts as no map', () => {
+    const { repo, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      const { path } = cbd.build()
+      const outdate = (): void =>
+        writeFileSync(path, readFileSync(path, 'utf8').replace('"version":3', '"version":2'))
+      outdate()
+      assert.equal(nearestMapCommit(repo.root), undefined)
+      assert.throws(() => cbd.select(), /no map.*before 1\.0\.0/s)
+      // Neither kind of build trips over it; each replaces it from the shards.
+      for (const incremental of [false, true]) {
+        outdate()
+        cbd.build({ incremental })
+        assert.equal(loadMap(repo.root, commit).map.version, 3)
+      }
+    } finally {
+      cleanup()
     }
   })
 
@@ -1833,7 +1854,7 @@ test('stats survives a map with more functions than the argument limit', () => {
       functions[`f${String(index)}@0`] = { startLine: index + 1, endLine: index + 1, tests: [0] }
     }
     const map: CoverageMap = {
-      version: 1,
+      version: 3,
       commit,
       builtAt: 'T0',
       tests: [{ title: 't', file: join(root, 'tests/a.spec.ts') }],

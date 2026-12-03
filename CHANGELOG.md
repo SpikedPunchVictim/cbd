@@ -5,6 +5,11 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **Breaking: maps built before 1.0.0 are not read.** They lack evidence that selection now relies
+  on. `collect` records everything once and builds a fresh map; if you build maps yourself, record a
+  full run and use `cbd build --full`. Upgrade every `@spikedpunch/cbd*` package together, so that
+  the recording is new too.
+
 - An incremental build keeps what the earlier map saw run while modules loaded, between tests and at
   teardown, and which tests loaded each file. It kept only the new run's. A change to a function the
   earlier map saw run at load, in a file the new run also touched, then selected only the tests that

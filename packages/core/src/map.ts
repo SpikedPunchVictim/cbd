@@ -7,7 +7,16 @@
  * of that is severe: the share of changes that can be answered at all falls from
  * ~66% at a one-commit window to ~2.4% at ten.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { realpath } from './paths.js'
 import nodePath, { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { testId } from './contract.js'
@@ -21,10 +30,31 @@ import type { ShardInput, TouchRef } from './shard.js'
 /**
  * 2 added `readGroups`. A reader that predates it would treat a group's files as
  * unread and under-select, so the version is bumped and an older CBD refuses the
- * map instead. This build still reads version 1, which is a subset of 2.
+ * map instead.
+ *
+ * 3 is 1.0.0. Earlier recordings lack evidence selection relies on, data read
+ * while test files load among it, so reading one would silently skip those rules.
  */
-export const MAP_VERSION = 2
-const OLDEST_READABLE_VERSION = 1
+export const MAP_VERSION = 3
+const OLDEST_READABLE_VERSION = 3
+
+/** A map file from before the oldest readable version, told from its first bytes. */
+export function isOutdatedMap(path: string): boolean {
+  const head = Buffer.alloc(32)
+  let handle: number
+  try {
+    handle = openSync(path, 'r')
+  } catch {
+    return false
+  }
+  try {
+    readSync(handle, head)
+  } finally {
+    closeSync(handle)
+  }
+  const version = /^\{"version":(\d+)/.exec(head.toString('utf8'))
+  return version !== null && Number(version[1]) < OLDEST_READABLE_VERSION
+}
 
 export interface FunctionEntry {
   startLine: number
