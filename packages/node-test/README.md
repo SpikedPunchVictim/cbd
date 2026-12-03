@@ -70,6 +70,10 @@ reporter in the command, such a run fails instead.
 - A test registered `{ todo: true }` reaches the hooks without a marker; it is recorded as passed with a
   hooks-only window, which can only over-select.
 - A failed test's window does not enter the map.
+- `node:test` cannot list the tests a file declares (those inside a skipped suite are never
+  reported), so the adapter says neither which tests were renamed nor which are skipped. A renamed
+  test that is owed a run stays owed until a full recording, and a partial update over a file with
+  skipped tests does not count as a full one for `maxUpdates`.
 
 See [CBD.md](https://github.com/SpikedPunchVictim/cbd/blob/main/CBD.md) for the model and the
 [root README](https://github.com/SpikedPunchVictim/cbd#readme) for the CLI and config.

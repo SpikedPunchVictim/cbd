@@ -62,7 +62,9 @@ nothing from its file ran, or simply did not run. A runner that filters out a se
 exits `0`, so this is where it shows. By default it is a report only. `--require-selected` (on
 `collect` and `finish`) exits `1` when a selected test or file did not run, apart from a test
 reported as skipped or no longer declared; the map is still built. Under Jest and Vitest a test your
-own name filter leaves out is reported as skipped, so the flag does not catch that.
+own name filter leaves out is reported as skipped, so the flag does not catch that. Under
+`node:test` a renamed or deleted test reads as simply not run, so the flag fails until a full
+recording drops it.
 
 The adapters are inert unless `CBD_SHARD` is set, so the same `test` script works for ordinary runs
 and for `cbd collect`.
