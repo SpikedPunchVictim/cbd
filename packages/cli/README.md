@@ -59,7 +59,10 @@ unfinished run forgets nothing. `cbd build --full` builds from the shards alone.
 After a run of a subset, `collect` (and `finish`) lists each selected test that did not run and why:
 skipped, no longer declared in its file (renamed or deleted; adapters other than `node:test` say),
 nothing from its file ran, or simply did not run. A runner that filters out a selected test still
-exits `0`, so this is where it shows. It is a report and does not change the exit status.
+exits `0`, so this is where it shows. By default it is a report only. `--require-selected` (on
+`collect` and `finish`) exits `1` when a selected test or file did not run, apart from a test
+reported as skipped or no longer declared; the map is still built. Under Jest and Vitest a test your
+own name filter leaves out is reported as skipped, so the flag does not catch that.
 
 The adapters are inert unless `CBD_SHARD` is set, so the same `test` script works for ordinary runs
 and for `cbd collect`.

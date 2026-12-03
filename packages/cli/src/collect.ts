@@ -48,7 +48,7 @@ import {
   type Cbd,
   type CbdConfig,
 } from '@spikedpunch/cbd'
-import { notRunLine, reconcile } from './reconcile.js'
+import { notRunLine, reconcile, unexplained } from './reconcile.js'
 import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
 import { plural, shown } from './render.js'
@@ -79,6 +79,8 @@ export interface CollectOptions {
   allowRemote: boolean
   /** Fail, and build nothing, when the run wrote no service shard. */
   requireService?: boolean
+  /** Exit 1 when a selected test did not run and its file does not say why. */
+  requireSelected?: boolean
   out(line: string): void
   err(line: string): void
 }
@@ -399,9 +401,11 @@ export function collect(options: CollectOptions): number {
     }
 
     const status = result.status ?? EXIT.error
+    let missing = 0
     if (plan.titles !== undefined) {
       const { notRun } = reconcile(plan.selected ?? [], plan.files ?? [], written)
       for (const test of notRun) out(notRunLine(options.root, test))
+      missing = unexplained(notRun).length
     }
     const required = options.requireService === true || options.config.requireService === true
     if (required && status === 0 && !written.some((path) => path.endsWith('.service.ndjson'))) {
@@ -422,6 +426,10 @@ export function collect(options: CollectOptions): number {
     }
 
     if (status !== 0) err(`cbd: the test command exited ${status}`)
+    else if (options.requireSelected === true && missing > 0) {
+      err(`cbd: ${plural(missing, 'selected test')} did not run`)
+      return EXIT.error
+    }
     return status
   } finally {
     rmSync(selectionPath, { force: true })

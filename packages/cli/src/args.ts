@@ -67,6 +67,8 @@ export interface ParsedArgs {
   /** `collect`: the target is not loopback, and attaching to it is intended. */
   allowRemote: boolean
   requireService: boolean
+  /** `collect`/`finish`: fail when a selected test did not run. */
+  requireSelected: boolean
   /** `build`/`collect`: carry untouched tests forward from an earlier map. */
   incremental: boolean
   /** `build`: use these shards alone, even if the run looks incomplete. */
@@ -167,6 +169,7 @@ const BOOLEAN_FLAGS = new Set([
   'full',
   'allow-remote',
   'require-service',
+  'require-selected',
 ])
 
 /** Global flags every command accepts; the rest are per command. */
@@ -180,10 +183,10 @@ const ALLOWED: Record<Command, readonly string[]> = {
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit', 'selections'],
   flaky: [],
-  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service'],
+  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service', 'require-selected'],
   begin: ['select'],
   run: ['label'],
-  finish: ['build'],
+  finish: ['build', 'require-selected'],
   verify: ['since', 'shadow'],
   doctor: ['commit'],
   gc: ['keep'],
@@ -578,6 +581,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(target === undefined ? {} : { target }),
     allowRemote,
     requireService: flags.get('require-service') === true,
+    requireSelected: flags.get('require-selected') === true,
     ...(file === undefined ? {} : { file }),
     ...(keep === undefined ? {} : { keep }),
     ...(patch === undefined ? {} : { patch: resolve(cwd, patch) }),

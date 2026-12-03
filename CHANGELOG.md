@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- `collect --require-selected` and `finish --require-selected` fail the command when a selected test
+  did not run.
+
 - A selection of only whole files with no mapped test now answers `all` (`nothing-to-name`); no
   runner filter can express it, and `collect` read it as nothing to run.
 - `select --format summary` counts owed tests among its reasons.

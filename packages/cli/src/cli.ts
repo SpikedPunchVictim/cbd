@@ -89,10 +89,11 @@ Usage:
   cbd flaky   [--root <dir>] [--format json]
   cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
               [--target <host:port|ws://url> [--allow-remote]] [--require-service]
+              [--require-selected]
               -- <test command>
   cbd begin   [--no-select] [--root <dir>] [--format json]
   cbd run     [--label <name>] -- <test command>
-  cbd finish  [--no-build] [--root <dir>] [--format json]
+  cbd finish  [--no-build] [--require-selected] [--root <dir>] [--format json]
   cbd verify  [--shadow] [--since <ref>] [--root <dir>] [--format json] -- <full test command>
   cbd doctor  [--commit <sha>] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
@@ -683,7 +684,11 @@ function runSession(config: CbdConfig, parsed: ParsedArgs, options: RunOptions):
     })
   }
   if (parsed.command === 'begin') return begin({ ...session, select: parsed.select })
-  const { code, result, lines } = finish({ ...session, build: parsed.build })
+  const { code, result, lines } = finish({
+    ...session,
+    build: parsed.build,
+    requireSelected: parsed.requireSelected,
+  })
   output(parsed, result, lines, options)
   return code
 }
@@ -706,6 +711,7 @@ function runCollect(
     incremental: parsed.incremental,
     allowRemote: parsed.allowRemote,
     requireService: parsed.requireService,
+    requireSelected: parsed.requireSelected,
     ...(parsed.target === undefined ? {} : { target: parsed.target }),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),
     ...(parsed.shard === undefined ? {} : { shard: parsed.shard }),

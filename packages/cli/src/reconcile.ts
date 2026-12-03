@@ -82,6 +82,10 @@ export function reconcile(
   }
 }
 
+/** Not run for a reason the test file itself does not give: a skip or a rename is its own. */
+export const unexplained = (notRun: readonly NotRun[]): NotRun[] =>
+  notRun.filter((test) => test.why === 'file-not-run' || test.why === 'not-run')
+
 export const testName = (root: string, test: { file: string | null; title?: string }): string =>
   [test.file === null ? undefined : shown(root, test.file), test.title]
     .filter((part) => part !== undefined)

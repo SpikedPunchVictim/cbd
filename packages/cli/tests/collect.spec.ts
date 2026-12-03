@@ -918,6 +918,14 @@ test.group('cbd begin, run, finish', () => {
         done.out.filter((line) => line.startsWith('selected and not run:')).length,
         2,
       )
+      // `--no-build` keeps the session, so the same runs can be judged again.
+      assert.equal(invoke(root, 'finish', '--no-build', '--require-selected').code, EXIT.error)
+      const collected = (...flags: string[]): number =>
+        invoke(root, 'collect', '--no-build', ...flags, '--', node, empty).code
+      assert.equal(collected(), EXIT.ok)
+      assert.equal(collected('--require-selected'), EXIT.error)
+      const log = join(root, '.cbd', 'log.ndjson')
+      assert.equal(invoke(root, 'collect', '--no-build', '--require-selected', '--', node, runner, log, a, spec).code, EXIT.ok)
       assert.ok(a && spec && runner)
     } finally {
       cleanup()

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { createCbd, headCommit, type BuildResult, type CbdConfig } from '@spikedpunch/cbd'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
-import { notRunLine, reconcile, testName, type NotRun, type TestName } from './reconcile.js'
+import { notRunLine, reconcile, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
 import { plural, shown } from './render.js'
 
 interface Session {
@@ -179,7 +179,7 @@ export interface FinishResult {
 }
 
 export function finish(
-  options: SessionOptions & { build: boolean },
+  options: SessionOptions & { build: boolean; requireSelected?: boolean },
 ): { code: number; result: FinishResult; lines: string[] } {
   const { session, dir } = load(options)
   checkHead(options, session)
@@ -244,5 +244,6 @@ export function finish(
   }
   if (runs.length === 0) lines.push('nothing to build: 0 tests were selected')
   if (options.build) rmSync(sessionDir(options), { recursive: true, force: true })
-  return { code: EXIT.ok, result, lines }
+  const short = options.requireSelected === true && unexplained(notRun).length > 0
+  return { code: short ? EXIT.error : EXIT.ok, result, lines }
 }
