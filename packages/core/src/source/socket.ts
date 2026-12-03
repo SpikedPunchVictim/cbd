@@ -894,7 +894,8 @@ export async function socketSource(options: SocketSourceOptions = {}): Promise<Q
     process.stderr.write(
       `cbd: coverage from pid ${String(hello.pid)} was lost and could not be recovered ` +
         `(${error.message}). The map for this run is missing that window and selection ` +
-        'may under-select.\n',
+        'may under-select. A process stopped by SIGTERM writes its coverage only if it ' +
+        "handles the signal: process.once('SIGTERM', () => process.exit()).\n",
     )
   }
 
@@ -913,14 +914,16 @@ export async function socketSource(options: SocketSourceOptions = {}): Promise<Q
    * So numbered windows are always recovered; the fallback is spent once.
    */
   let fallbackTaken = false
+  /** The target is gone and a recovery found nothing: counted once, nothing more to ask. */
+  let nothingLeft = false
   function dispatch(): PendingTake {
     if (closed) throw new SocketSourceError('the source is closed')
-    // The target is gone and the whole lifetime it left behind has been read. A
+    // The target is gone and whatever it left behind has been read or counted lost. A
     // window it did not exist for is empty, which is the truth — and asking anyway
     // would spend a write and a timeout on every remaining test. A take that was
     // *served* before the death has a numbered window and is recovered below, so
     // this only skips takes that could never have one.
-    if (client.gone && fallbackTaken) {
+    if (client.gone && (fallbackTaken || nothingLeft)) {
       return { seq: nextSeq++, settle: () => Promise.resolve([]) }
     }
 
@@ -987,6 +990,7 @@ export async function socketSource(options: SocketSourceOptions = {}): Promise<Q
           }
         }
         reportLoss(error)
+        if (client.gone) nothingLeft = true
         throw error
       },
     )

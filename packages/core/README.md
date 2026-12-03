@@ -124,6 +124,9 @@ The core refuses to guess:
   out of the map;
 - `@between` and `@teardown` activity is unattributable and runs everything unless configured
   otherwise;
+- coverage lost with a dead service process makes the map run everything. A process stopped by
+  `SIGKILL`, or by `SIGTERM` without a handler, writes nothing at exit; give an instrumented service
+  `process.once('SIGTERM', () => process.exit())` if the suite stops it that way;
 - stale or dirty maps warn, and escalate under `strict`.
 
 ## Documentation

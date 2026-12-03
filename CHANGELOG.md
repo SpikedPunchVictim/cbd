@@ -10,6 +10,9 @@ until a tag is pushed and the publish workflow runs.
   full run and use `cbd build --full`. Upgrade every `@spikedpunch/cbd*` package together, so that
   the recording is new too.
 
+- A service process that died with nothing left to recover was counted as a lost window at every
+  later test. It is counted once, and the message says how to keep the coverage of a process stopped
+  by `SIGTERM`.
 - An incremental build keeps what the earlier map saw run while modules loaded, between tests and at
   teardown, and which tests loaded each file. It kept only the new run's. A change to a function the
   earlier map saw run at load, in a file the new run also touched, then selected only the tests that

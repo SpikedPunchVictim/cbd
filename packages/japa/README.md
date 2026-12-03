@@ -91,6 +91,16 @@ A configured service that cannot be reached is an **error**, not a silent skip: 
 server would escalate every server-side change to a full run, and skipping quietly reproduces exactly
 the problem CBD exists to avoid.
 
+If the suite stops the service with `SIGTERM`, give the service a handler, so that it exits normally
+and writes what it still holds:
+
+```js
+process.once('SIGTERM', () => process.exit())
+```
+
+Without it, or after `SIGKILL`, the last coverage can be lost. A map with lost coverage runs
+everything.
+
 Deployed copies (a lane, a container image) can be mapped back to the checkout with
 `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO`, so the map is keyed by repository paths.
 
