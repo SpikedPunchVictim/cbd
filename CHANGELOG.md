@@ -5,6 +5,8 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- A `CBD_SHARD` in a folder that does not exist now creates it, instead of failing with `ENOENT`.
+
 - **`refresh`** (config): each selection also runs that many of the tests whose evidence is oldest,
   so a map kept current by partial runs is re-recorded over time.
 

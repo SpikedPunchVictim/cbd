@@ -192,6 +192,18 @@ test('a repeated attributed identity still parses', () => {
   assert.equal(records.filter((record) => record.type === 'test').length, 2)
 })
 
+test('both file sinks create a missing folder for the shard', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-sink-'))
+  try {
+    new FileSink(join(dir, 'a', 'b', 'run.ndjson')).reset()
+    new DeferredSink().open(join(dir, 'c', 'run.ndjson'))
+    assert.ok(existsSync(join(dir, 'a', 'b', 'run.ndjson')))
+    assert.ok(existsSync(join(dir, 'c', 'run.ndjson')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('FileSink.reset starts a new run at the same path', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-sink-'))
   const path = join(dir, 'run.ndjson')

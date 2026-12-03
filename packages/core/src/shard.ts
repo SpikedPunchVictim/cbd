@@ -44,7 +44,8 @@
  * `summarizeShard` expands the record back into ordinary test entries, so the map
  * and everything that reads it are unchanged. Version 2 shards are still read.
  */
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { DriftStats } from './types.js'
 import type { RelocationRule } from './relocate.js'
 
@@ -453,6 +454,8 @@ export class FileSink implements ShardSink {
     appendFileSync(this.#path, `${line}\n`)
   }
   reset(): void {
+    // `CBD_SHARD` may name a folder nothing has made yet.
+    mkdirSync(dirname(this.#path), { recursive: true })
     writeFileSync(this.#path, '')
   }
 }
@@ -477,6 +480,7 @@ export class DeferredSink implements ShardSink {
   }
   open(path: string): void {
     this.#path = path
+    mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, this.#held.map((line) => `${line}\n`).join(''))
     this.#held = []
   }
