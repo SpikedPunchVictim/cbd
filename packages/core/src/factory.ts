@@ -1022,6 +1022,29 @@ export function createCbd(configured: CbdConfig): Cbd {
       // A plain build of an incomplete run would forget every test that did not
       // run, so it carries too: when a spec the earlier map knows, still on disk,
       // reported nothing.
+      const key = (file: string | null, title: string): string => `${file ?? ''}\u0000${title}`
+      // What the run's files declare, which of that nothing was ever going to run,
+      // and what reported. A `skipped` result leaves no trace in the map.
+      const declared = new Map<string, Set<string>>()
+      const fileSkips = new Set<string>()
+      const off = new Set<string>()
+      const reported = new Set<string>()
+      for (const record of inputs.flatMap((input) => input.records)) {
+        if (record.type === 'test') reported.add(key(record.file, record.title))
+        if (record.type !== 'declared') continue
+        const titles = declared.get(record.file) ?? new Set()
+        for (const title of record.titles) titles.add(title)
+        declared.set(record.file, titles)
+        for (const title of record.skipped ?? []) fileSkips.add(key(record.file, title))
+        for (const title of [...(record.skipped ?? []), ...(record.idle ?? [])]) {
+          off.add(key(record.file, title))
+        }
+      }
+      /** Declared by this run, meant to run, and not run. */
+      const leftOut = (file: string, title: string): boolean =>
+        declared.get(file)?.has(title) === true &&
+        !off.has(key(file, title)) &&
+        !reported.has(key(file, title))
       let carry = options.incremental === true
       if (!carry && options.full !== true) {
         // The commit's own map counts: a second, narrower run must not replace it.
@@ -1029,7 +1052,10 @@ export function createCbd(configured: CbdConfig): Cbd {
         if (previous !== undefined) {
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
           carry = readMap(previous).map.tests.some(
-            (test) => test.file !== null && !ran.has(test.file) && existsSync(test.file),
+            (test) =>
+              test.file !== null &&
+              (!ran.has(test.file) || leftOut(test.file, test.title)) &&
+              existsSync(test.file),
           )
         }
       }
@@ -1059,15 +1085,6 @@ export function createCbd(configured: CbdConfig): Cbd {
           // What the run was due to execute, by the same rules `select` applies.
           const { selection } = cbd.select({ commit: base })
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
-          const declared = new Map<string, Set<string>>()
-          const skipped = new Set<string>()
-          for (const record of inputs.flatMap((input) => input.records)) {
-            if (record.type !== 'declared') continue
-            const titles = declared.get(record.file) ?? new Set()
-            for (const title of record.titles) titles.add(title)
-            declared.set(record.file, titles)
-            for (const title of record.skipped ?? []) skipped.add(`${record.file}\u0000${title}`)
-          }
           const removed = (test: { file: string | null; title: string }): boolean =>
             test.file !== null &&
             (!existsSync(test.file) || declared.get(test.file)?.has(test.title) === false)
@@ -1093,29 +1110,22 @@ export function createCbd(configured: CbdConfig): Cbd {
             // spec skips: a run that left only those out still ran everything.
             (test) =>
               removed(test) ||
-              skipped.has(`${test.file ?? ''}\u0000${test.title}`) ||
+              fileSkips.has(key(test.file, test.title)) ||
               (test.file !== null && changed.has(test.file) && ran.has(test.file)),
             removed,
           )
           // A test this run's file declares and no map has a result for was added,
           // and the selection that ran the file left it out. Owed, or no later
           // change would ever select it.
-          const key = (file: string | null, title: string): string => `${file ?? ''}\u0000${title}`
           const known = new Set(
             [...out.tests, ...(out.nonGreen ?? [])].map((test) => key(test.file, test.title)),
           )
-          for (const record of inputs.flatMap((input) => input.records)) {
-            // A `skipped` result leaves no trace in the map, but it is a result.
-            if (record.type === 'test') known.add(key(record.file, record.title))
-          }
           const unrun: NonGreenTest[] = []
-          for (const record of inputs.flatMap((input) => input.records)) {
-            if (record.type !== 'declared') continue
-            const off = new Set([...(record.skipped ?? []), ...(record.idle ?? [])])
-            for (const title of record.titles) {
-              if (off.has(title) || known.has(key(record.file, title))) continue
-              known.add(key(record.file, title))
-              unrun.push({ file: record.file, title, carried: true })
+          for (const [file, titles] of declared) {
+            for (const title of titles) {
+              if (leftOut(file, title) && !known.has(key(file, title))) {
+                unrun.push({ file, title, carried: true })
+              }
             }
           }
           if (unrun.length > 0) out = { ...out, nonGreen: [...(out.nonGreen ?? []), ...unrun] }

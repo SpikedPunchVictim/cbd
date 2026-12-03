@@ -378,6 +378,35 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a plain build carries forward a test the run declared and did not run', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      const record = (titles: string[], skipped?: string[]): string[] => {
+        const lines = shardText(
+          commit,
+          titles.map((title) => ({ title, file: spec, touches: [ref(a, 'add@0', 1, 3)] })),
+        )
+          .trimEnd()
+          .split('\n')
+        if (skipped !== undefined) {
+          lines.splice(1, 0, JSON.stringify({ type: 'declared', file: spec, titles: ['adds', 'reads'], skipped }))
+        }
+        writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
+        cbd.build()
+        const { map } = loadMap(repo.root, commit)
+        return [...map.tests, ...(map.nonGreen ?? [])].map((test) => test.title).sort()
+      }
+      record(['adds', 'reads'], [])
+      // The file ran, so only what it declares says the run was a narrowed one.
+      assert.deepEqual(record(['adds'], []), ['adds', 'reads'])
+      // A test the file now skips was not left out by anyone: nothing is carried.
+      assert.deepEqual(record(['adds'], ['reads']), ['adds'])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('requireClean refuses a build over uncommitted changes and names them', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

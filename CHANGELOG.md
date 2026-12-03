@@ -5,6 +5,11 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- A plain `cbd build` also carries the earlier map forward when a spec file declared a test the run
+  did not run. It did so only when a whole file recorded nothing, so merging the shards of a selected
+  run, as split jobs do, could drop the unselected tests of files that ran in part. Not under
+  `node:test`, which declares nothing: pass `--incremental` there.
+
 - An incremental build owes a test that a run declared and never ran. A test added to a changed
   spec file is not selected under the default `testFilePolicy`, and the update then left it out of
   the map for good, so later changes to the code it covers did not select it. The next selection now

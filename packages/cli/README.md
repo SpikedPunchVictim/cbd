@@ -53,8 +53,9 @@ test command exits non-zero builds no map and says so, leaving any existing map 
 failed tests are not recorded as passing, and a map without them would stop selecting them. `--no-select` runs without narrowing and
 builds as a plain `cbd build` does.
 
-A plain `cbd build` whose shards leave out a spec the nearest map knows is incremental too, so an
-unfinished run forgets nothing. `cbd build --full` builds from the shards alone.
+A plain `cbd build` whose shards leave out a spec the nearest map knows, or a test a spec declared
+and did not skip, is incremental too, so an unfinished run forgets nothing. `node:test` declares no
+tests, so pass `--incremental` when building from a selected run there. `cbd build --full` builds from the shards alone.
 
 After a run of a subset, `collect` (and `finish`) lists each selected test that did not run and why:
 skipped, no longer declared in its file (renamed or deleted; adapters other than `node:test` say),
