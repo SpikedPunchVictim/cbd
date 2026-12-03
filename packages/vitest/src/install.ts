@@ -120,6 +120,12 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
   const filtered = new WeakSet<object>()
   let open = 0
   let refused = false
+  // `--bail` cancels the files still to run, which then have no shard to say so.
+  // Vitest has no public way to read it inside a worker.
+  const worker = (globalThis as { __vitest_worker__?: { config?: { bail?: number } } })
+    .__vitest_worker__
+  const bail = (worker?.config?.bail ?? 0) > 0
+  let failed = false
 
   /** The tests Vitest means to run, read before any hook of the file can fail. */
   let declared: VitestTaskLike[] = []
@@ -166,7 +172,9 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
     if (task === undefined || !opened.has(task) || filtered.has(task)) return
     const title = titleOf(task)
     if (title === null) return
-    recorder.testEnd(title, statusOf(task.result?.state))
+    const status = statusOf(task.result?.state)
+    if (status === 'failed') failed = true
+    recorder.testEnd(title, status)
     open -= 1
   })
 
@@ -183,10 +191,18 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
         if (title === null || opened.has(task)) continue
         if (wanted !== null && !wanted.has(title)) continue
         recorder.testCutOff(title, absolute(fileOf(task) ?? file ?? null))
+        failed = true
       }
       // Outside every test window: the source fetches generated script text for
       // transformed modules before the table is finalized (`cbd-x2j`).
-      await recorder.runEnd()
+      if (bail && failed) {
+        process.stderr.write(
+          'cbd: a test failed under --bail, so the run may be cut short; this shard is left ' +
+            'incomplete and cbd build will refuse it.\n',
+        )
+      } else {
+        await recorder.runEnd()
+      }
     }
     source.close()
     stopReads?.()

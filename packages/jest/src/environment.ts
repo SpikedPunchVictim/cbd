@@ -65,10 +65,14 @@ class CbdEnvironment extends TestEnvironment {
   #opened = new WeakSet<object>()
   #open = 0
   #refused = false
+  /** `--bail` never starts the suites after a failing one, which then have no shard. */
+  #bail: boolean
+  #failed = false
 
   constructor(config: unknown, context: JestContextLike) {
     super(config as never, context as never)
     this.#file = absolute(context?.testPath ?? null)
+    this.#bail = ((config as { globalConfig?: { bail?: number } })?.globalConfig?.bail ?? 0) > 0
   }
 
   override async setup(): Promise<void> {
@@ -110,7 +114,12 @@ class CbdEnvironment extends TestEnvironment {
     if (this.#recorder !== null) {
       // A refused run leaves no end record, so a build refuses the shard instead
       // of accepting coverage charged to the wrong test window.
-      if (!this.#refused) {
+      if (this.#bail && this.#failed) {
+        process.stderr.write(
+          'cbd: a test failed under --bail, so the run may be cut short; this shard is left ' +
+            'incomplete and cbd build will refuse it.\n',
+        )
+      } else if (!this.#refused) {
         // Outside every test window: transformed-script coordinates are fetched here.
         await this.#recorder.runEnd()
       }
@@ -171,7 +180,9 @@ class CbdEnvironment extends TestEnvironment {
       this.#open -= 1
       const title = titleOf(test)
       if (title === null) return
-      recorder.testEnd(title, statusOf(test))
+      const status = statusOf(test)
+      if (status === 'failed') this.#failed = true
+      recorder.testEnd(title, status)
     }
   }
 }

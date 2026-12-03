@@ -5,6 +5,11 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`--bail` can no longer drop tests from a map.** japa reports the tests it never ran as skipped,
+  which a map leaves out; `cbd-japa` records them as failed, so they are selected until one runs.
+  Jest and Vitest never start the files after a failing one, so a failing run under `--bail` now
+  leaves its shard incomplete and `cbd build` refuses it (`--partial` still builds it).
+
 - **Suites that test a server in another process.** `cbd collect --require-service` (config
   `requireService`) fails and builds nothing when no service shard arrives. A `CBD_SOCKET_DIR` too
   deep for a unix socket path now works: the socket goes under `/tmp` and the directory holds a file

@@ -14,6 +14,17 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const vitest = join(packageRoot, 'node_modules', 'vitest', 'vitest.mjs')
 const setup = join(packageRoot, 'dist', 'src', 'setup.js')
 
+/** `parseShard` refuses a shard with no end record. */
+function complete(path: string): boolean {
+  try {
+    parseShard(readFileSync(path, 'utf8'), path)
+    return true
+  } catch (error) {
+    assert.match(String(error), /no end record/)
+    return false
+  }
+}
+
 const SPEC = `import { describe, test, beforeAll } from 'vitest'
 describe('all', () => {
   beforeAll(() => { throw new Error('db down') })
@@ -76,4 +87,37 @@ test('tests cut off by a failing beforeAll are recorded as failed, static skips 
 
 test('a test the selection filtered out is not reported as cut off', () => {
   assert.deepEqual(record(['all > first', 'ok']), ['all > first: failed', 'ok: passed'])
+})
+
+// Bail also stops files that never started, which then have no shard at all. The
+// failing file's shard is left without its end record, so a build refuses the run.
+test('a failing file under --bail leaves its shard incomplete', () => {
+  const ends = (spec: string, args: string[]): boolean => {
+    const dir = mkdtempSync(join(packageRoot, 'cbd-vitest-bail-'))
+    try {
+      writeFileSync(join(dir, 'a.spec.mjs'), spec)
+      writeFileSync(
+        join(dir, 'vitest.config.mjs'),
+        `export default { test: { include: ['*.spec.mjs'], setupFiles: [${JSON.stringify(setup)}] } }\n`,
+      )
+      const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'bail' }
+      delete env.CBD_SELECTION
+      delete env.CBD_SOCKET_DIR
+      delete env.NODE_OPTIONS
+      spawnSync(process.execPath, [vitest, 'run', '--config', 'vitest.config.mjs', ...args], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+      })
+      const [shard] = readdirSync(dir).filter((name) => name.endsWith('.ndjson'))
+      assert.ok(shard)
+      return complete(join(dir, shard))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const failing = `import { test } from 'vitest'\ntest('fails', () => { throw new Error('x') })\n`
+  assert.equal(ends(failing, ['--bail=1']), false)
+  assert.equal(ends(failing, []), true)
+  assert.equal(ends(`import { test } from 'vitest'\ntest('passes', () => {})\n`, ['--bail=1']), true)
 })

@@ -28,15 +28,16 @@ test('ok', () => {})
 `
 
 /** Runs the spec recording, and returns every test record as `title status`. */
-function record(failSuite: boolean): string[] {
+function record(failSuite: boolean, spec = SPEC, args: string[] = []): string[] {
   const dir = mkdtempSync(join(packageRoot, 'cbd-japa-hook-'))
   try {
     writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n')
-    writeFileSync(join(dir, 'a.spec.js'), SPEC)
+    writeFileSync(join(dir, 'a.spec.js'), spec)
     writeFileSync(
       join(dir, 'run.js'),
-      `import { configure, run } from '@japa/runner'
+      `import { configure, processCLIArgs, run } from '@japa/runner'
 import { cbd } from ${JSON.stringify(plugin)}
+processCLIArgs(process.argv.slice(2))
 configure({
   suites: [{ name: 'unit', files: ['a.spec.js'], configure: (suite) => {
     if (${String(failSuite)}) suite.setup(() => { throw new Error('db down') })
@@ -51,7 +52,7 @@ run()
     delete env.CBD_SELECTION
     delete env.CBD_SOCKET_DIR
     delete env.NODE_OPTIONS
-    const result = spawnSync(process.execPath, ['run.js'], { cwd: dir, env, encoding: 'utf8' })
+    const result = spawnSync(process.execPath, ['run.js', ...args], { cwd: dir, env, encoding: 'utf8' })
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
     return parseShard(readFileSync(shard, 'utf8'), shard)
       .flatMap((entry) => (entry.type === 'test' ? [`${entry.title}: ${entry.status}`] : []))
@@ -67,4 +68,23 @@ test('tests cut off by a failing group setup are recorded as failed', () => {
 
 test('tests cut off by a failing suite setup are recorded as failed', () => {
   assert.deepEqual(record(true), ['first: failed', 'ok: failed', 'under each: failed'])
+})
+
+test('tests --bail never ran are recorded as failed, not as skipped', () => {
+  const spec = `import { test } from '@japa/runner'
+test.group('g1', () => {
+  test('passes', () => {})
+  test('fails', () => { throw new Error('x') })
+  test('after in group', () => {})
+})
+test.group('g2', () => { test('next group', () => {}) })
+test('top level', () => {})
+`
+  assert.deepEqual(record(false, spec, ['--bail']), [
+    'after in group: failed',
+    'fails: failed',
+    'next group: failed',
+    'passes: passed',
+    'top level: failed',
+  ])
 })

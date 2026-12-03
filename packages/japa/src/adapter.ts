@@ -138,6 +138,7 @@ export interface JapaTestEndNode extends JapaTestStartNode {
   hasError: boolean
   isSkipped?: boolean
   isTodo?: boolean
+  skipReason?: string
 }
 
 /**
@@ -165,6 +166,9 @@ export interface JapaEmitter {
  * answer this question the same way.
  */
 export function statusOf(node: JapaTestEndNode): TestStatus {
+  // `--bail` reports what it never ran as skipped. A map leaves skipped tests out,
+  // so nothing would select them again: they are failed, and owed a run.
+  if (node.skipReason === 'Skipped due to bail mode') return 'failed'
   return classifyStatus(node)
 }
 
