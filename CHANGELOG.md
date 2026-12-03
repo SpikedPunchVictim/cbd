@@ -41,8 +41,8 @@ until a tag is pushed and the publish workflow runs.
   read as deleted.
 
 - Deleting or renaming a test no longer makes the next change to what it ran select everything,
-  when the update's diff includes its spec file. Not with compiled specs, whose files no diff names,
-  or under `node:test`.
+  when the update's diff includes its spec file (for a compiled spec, its source of the same name).
+  Not under `node:test`.
 
 - A plain `cbd build` of a run filtered with `vitest -t` or `.only` keeps the filtered-out tests.
 

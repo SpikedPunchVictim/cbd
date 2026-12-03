@@ -694,15 +694,31 @@ test.group('createCbd', () => {
   })
 
   test('a test deleted from an edited spec leaves nothing partial', () => {
-    for (const edited of [true, false]) {
-      const { repo, a, spec, cleanup } = prepared()
+    for (const { edited, compiled } of [
+      { edited: true, compiled: false },
+      { edited: false, compiled: false },
+      // The runner reports a generated file, which no diff names.
+      { edited: true, compiled: true },
+    ]) {
+      const prep = prepared()
+      const { repo, a, cleanup } = prep
       try {
         const cbd = createCbd({ root: repo.root })
+        let { spec } = prep
+        const touches = [ref(a, 'add@0', 1, 3)]
+        if (compiled) {
+          touches.push(ref(spec, 'body@0', 1, 1))
+          spec = join(dirname(dirname(a)), 'out/a.spec.js')
+          repo.write('out/a.spec.js', '// built\n')
+          const built = repo.commit('built')
+          const record = ['adds', 'reads'].map((title) => ({ title, file: spec, touches }))
+          writeShard(repo.root, 'run.ndjson', shardText(built, record))
+        }
         cbd.build()
         repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
         if (edited) repo.write('tests/a.spec.ts', "// 'reads' is gone\n")
         const next = repo.commit('next')
-        const lines = shardText(next, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }])
+        const lines = shardText(next, [{ title: 'adds', file: spec, touches }])
           .trimEnd()
           .split('\n')
         lines.splice(1, 0, JSON.stringify({ type: 'declared', file: spec, titles: ['adds'] }))

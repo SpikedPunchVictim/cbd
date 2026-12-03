@@ -978,9 +978,18 @@ export function carryMap(
     if (!nextKeys.has(identity(entry))) owed.set(identity(entry), entry)
   }
   // Deleted by an edit to its spec, so its evidence leaves nothing in doubt. `removed`
-  // alone also covers a test its unchanged spec merely did not declare this time.
-  const deleted = (test: { file: string | null; title: string }): boolean =>
-    test.file !== null && changed.has(test.file) && removed(test)
+  // alone also covers a test its unchanged spec merely did not declare this time. A
+  // compiled spec is in no diff: its source, of the same name, is in the test's evidence.
+  const stem = (path: string): string => path.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')
+  const deleted = (index: number): boolean => {
+    const test = base.tests[index]!
+    const spec = test.file
+    if (spec === null || !removed(test)) return false
+    return (
+      changed.has(spec) ||
+      [...(touchedByTest.get(index) ?? [])].some((file) => changed.has(file) && stem(file) === stem(spec))
+    )
+  }
   // A renamed or deleted test would otherwise be owed for ever.
   for (const entry of base.nonGreen ?? []) if (!removed(entry)) owe(entry)
   // A test the change selects that reported nothing has evidence nobody has checked
@@ -1107,7 +1116,7 @@ export function carryMap(
   const unhealthy = [...new Set([...(base.unhealthy ?? []), ...(next.unhealthy ?? [])])]
   for (const [index, test] of base.tests.entries()) {
     if (nextKeys.has(keyOf(test))) continue
-    if (deleted(test)) continue
+    if (deleted(index)) continue
     if (canCarry(test, index)) {
       carried.push(index)
       continue
@@ -1128,7 +1137,7 @@ export function carryMap(
       (index) =>
         !carriedSet.has(index) &&
         !nextKeys.has(keyOf(base.tests[index]!)) &&
-        !deleted(base.tests[index]!),
+        !deleted(index),
     )
     if (!lost) continue
     for (const file of group.reads) partial.add(file)
@@ -1144,7 +1153,7 @@ export function carryMap(
       carriedSet.has(index) ||
       opaqueByTest.has(index) ||
       owed.has(identity(test)) ||
-      deleted(test)
+      deleted(index)
         ? []
         : [index],
     ),
