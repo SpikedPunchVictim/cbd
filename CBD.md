@@ -793,6 +793,7 @@ source changes.
 | a change matches an `alwaysSelect` entry's `when`, or the entry has no `when` | the named tests are added, with reason `always`; an entry the map cannot resolve forces `mode: all` and warns |
 | a changed file is outside `include` and no rule claims it | ignored, and named in `selection.ignored` |
 | the map is `dirty` or older than `maxAgeCommits` | the selection carries a warning with a code; `--strict` makes it `mode: all` unless `--allow` names every code |
+| a test failed, or was due in a partial update and did not run (`nonGreen`) | it is in every subset, whatever changed, until a recording shows it passing; it is dropped when its test file is gone or its spec no longer declares it |
 | `refresh: <n>` is set and a change is in scope | up to `n` carried tests with the oldest evidence are added, reason `refresh`; one that does not run is not owed |
 | a test file was recorded only partway (`build --partial`) | the whole file runs on any in-scope change, reason `unfinished`, until a complete recording |
 | the map is `maxUpdates` or more partial updates from a full build, or the last full build is more than `maxFullAgeCommits` commits old | `mode: all`, reason `chain-expired`, with or without `strict`. A carried map records `carried.depth`, `fullBase` and `fullBuiltAt`; "full" means every test of the base ran again (or no longer exists), not how the build was invoked. A chain without these facts is past any limit |
