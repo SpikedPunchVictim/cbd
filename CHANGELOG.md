@@ -37,6 +37,9 @@ until a tag is pushed and the publish workflow runs.
   failed, when every failed command recorded a failed test. The failed tests stay owed and the exit
   status stays non-zero.
 
+- Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
+  read as deleted.
+
 - `collect --require-selected` and `finish --require-selected` fail the command when a selected test
   did not run.
 

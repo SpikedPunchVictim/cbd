@@ -215,18 +215,34 @@ export function attachCutOff(
   recorder: Pick<Recorder, 'testCutOff' | 'declared'>,
 ): void {
   const ended = runner as EndedRunner
+  const byFile = new Map<string, { titles: Set<string>; skipped: Set<string> }>()
+  const declare = (test: Mocha.Test): void => {
+    const file = absolute(test.file ?? null)
+    if (file === null) return
+    const found = byFile.get(file) ?? { titles: new Set(), skipped: new Set() }
+    found.titles.add(test.fullTitle())
+    // A filtered-out test is not pending: this is `.skip` or `this.skip()`.
+    if (test.isPending()) found.skipped.add(test.fullTitle())
+    byFile.set(file, found)
+  }
+  // `.only` prunes the tree in place just before the run, after `run` has returned.
+  // A test missing from `declared` reads as deleted, so list them all before that.
+  const root = ended.suite as (Mocha.Suite & { filterOnly?: () => boolean }) | undefined
+  const prune = root?.filterOnly
+  if (root !== undefined && prune !== undefined) {
+    root.filterOnly = () => {
+      const all = (suite: Mocha.Suite): void => {
+        suite.tests.forEach(declare)
+        suite.suites.forEach(all)
+      }
+      all(root)
+      return prune.call(root)
+    }
+  }
   ended.on('end', () => {
-    const byFile = new Map<string, { titles: string[]; skipped: string[] }>()
     const visit = (suite: Mocha.Suite): void => {
       for (const test of suite.tests) {
-        const file = absolute(test.file ?? null)
-        if (file !== null) {
-          const found = byFile.get(file) ?? { titles: [], skipped: [] }
-          found.titles.push(test.fullTitle())
-          // A filtered-out test is not pending: this is `.skip` or `this.skip()`.
-          if (test.isPending()) found.skipped.push(test.fullTitle())
-          byFile.set(file, found)
-        }
+        declare(test)
         if (test.state !== undefined || test.isPending() || reported.has(test)) continue
         const grep = ended._grep
         if (grep !== undefined) {
@@ -238,7 +254,9 @@ export function attachCutOff(
       for (const child of suite.suites) visit(child)
     }
     if (ended.suite !== undefined) visit(ended.suite)
-    for (const [file, { titles, skipped }] of byFile) recorder.declared(file, titles, skipped)
+    for (const [file, { titles, skipped }] of byFile) {
+      recorder.declared(file, [...titles], [...skipped])
+    }
   })
 }
 

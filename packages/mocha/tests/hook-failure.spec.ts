@@ -25,7 +25,13 @@ const ADD = 'export function add(a, b) {\n  return a + b\n}\n'
 function recorded(
   spec: string,
   args: string[],
-  body: (cbd: () => Cbd, write: (path: string, content: string) => void, shard: string) => void,
+  body: (
+    cbd: () => Cbd,
+    write: (path: string, content: string) => void,
+    shard: string,
+    /** Commits the working tree, records it again and builds. */
+    rerun: () => string,
+  ) => void,
 ): void {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-mocha-hook-')))
   const git = (...argv: string[]): string => execFileSync('git', argv, { cwd: root, encoding: 'utf8' })
@@ -52,26 +58,34 @@ function recorded(
     git('commit', '-q', '-m', 'base')
 
     const shard = join(root, '.cbd', 'shards', 'run.ndjson')
-    mkdirSync(dirname(shard), { recursive: true })
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      CBD_SHARD: shard,
-      CBD_COMMIT: git('rev-parse', 'HEAD').trim(),
-    }
-    delete env.CBD_SELECTION
-    delete env.CBD_SOCKET_DIR
-    delete env.NODE_OPTIONS
-    delete env.NODE_TEST_CONTEXT
-    const run = spawnSync(process.execPath, ['--import', auto, mocha, ...args, 'test/*.spec.js'], {
-      cwd: root,
-      env,
-      encoding: 'utf8',
-    })
-    assert.ok(existsSync(shard), `no shard was written:\n${run.stdout}\n${run.stderr}`)
-
     const cbd = (): Cbd => createCbd(loadConfig(root)?.config ?? { root })
-    cbd().build()
-    body(cbd, write, shard)
+    const record = (): string => {
+      rmSync(dirname(shard), { recursive: true, force: true })
+      mkdirSync(dirname(shard), { recursive: true })
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        CBD_SHARD: shard,
+        CBD_COMMIT: git('rev-parse', 'HEAD').trim(),
+      }
+      delete env.CBD_SELECTION
+      delete env.CBD_SOCKET_DIR
+      delete env.NODE_OPTIONS
+      delete env.NODE_TEST_CONTEXT
+      const run = spawnSync(process.execPath, ['--import', auto, mocha, ...args, 'test/*.spec.js'], {
+        cwd: root,
+        env,
+        encoding: 'utf8',
+      })
+      assert.ok(existsSync(shard), `no shard was written:\n${run.stdout}\n${run.stderr}`)
+      cbd().build()
+      return shard
+    }
+    record()
+    body(cbd, write, shard, () => {
+      git('add', '-A')
+      git('commit', '-q', '-m', 'next')
+      return record()
+    })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -127,4 +141,27 @@ test('the shard names every declared test, skipped and filtered-out ones include
       assert.deepEqual(declared.flatMap((entry) => entry.skipped ?? []), ['static skip'])
     },
   )
+})
+
+test('a .only run keeps the tests it pruned: still declared, and owed ones still owed', () => {
+  const spec = (only: string): string =>
+    `describe('db', () => {\n  it${only}('opens', () => {})\n` +
+    "  it('queries', () => assert.equal(query(), 42))\n  it.skip('later', () => {})\n})\n"
+  recorded(spec(''), [], (cbd, write, _shard, rerun) => {
+    const head = "import assert from 'node:assert'\nimport {open, query} from '../src/db.js'\n"
+    write('src/db.js', DB.replace('return 42', 'return 41'))
+    rerun()
+    write('test/db.spec.js', head + spec('.only'))
+    const shard = rerun()
+
+    const declared = parseShard(readFileSync(shard, 'utf8'), shard).flatMap((entry) =>
+      entry.type === 'declared' && entry.file.endsWith('db.spec.js') ? [entry] : [],
+    )
+    assert.deepEqual(declared.flatMap((entry) => entry.titles).sort(), ['db later', 'db opens', 'db queries'])
+    assert.deepEqual(declared.flatMap((entry) => entry.skipped ?? []), ['db later'])
+
+    write('test/db.spec.js', head + spec(''))
+    write('src/add.js', ADD.replace('a + b', 'b + a'))
+    assert.ok(cbd().select().selected.some((entry) => entry.title === 'db queries'))
+  })
 })
