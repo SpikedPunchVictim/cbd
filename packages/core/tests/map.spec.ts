@@ -659,6 +659,35 @@ test('carryMap carries untouched tests and marks what it could not', () => {
   assert.deepEqual(carried.load, [])
 })
 
+test('a file loaded by a test the new map cannot name is poisoned', () => {
+  const SPEC = '/repo/tests/a.spec.ts'
+  const LOADED = '/repo/src/loaded.ts'
+  // `drops` touched A, which changed, and nothing says it is owed. `stays` shared
+  // its process, so the load evidence still has an observer, but not `drops`.
+  const base = mergeShards(
+    [
+      shard(
+        's1',
+        [
+          { ...testRecord('drops', [ref(A, 'add@0', 1, 3)]), file: SPEC },
+          { ...testRecord('stays', []), file: '/repo/tests/b.spec.ts' },
+        ],
+        { load: [ref(LOADED, 'init@0', 1, 2)] },
+      ),
+    ],
+    { commit: 'c0ffee', builtAt: 'T1' },
+  )
+  const next = mergeShards([shard('s2', [])], { commit: 'beef', builtAt: 'T2' })
+
+  const unnamed = carryMap(base, next, new Set([A]))
+  assert.ok(unnamed.partial?.includes(LOADED))
+
+  // Owed, it is selected whatever changes, so the loaded file keeps its narrow answer.
+  const owed = carryMap(base, next, new Set([A]), undefined, new Set([0]))
+  assert.deepEqual(owed.nonGreen?.map((test) => test.title), ['drops'])
+  assert.ok(!owed.partial?.includes(LOADED))
+})
+
 test('a later incremental build keeps the partial files an earlier one admitted', () => {
   const DATA = '/repo/data/schema.json'
   const SPEC = '/repo/tests/a.spec.ts'

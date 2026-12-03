@@ -899,11 +899,14 @@ marked `partial`; a later change to a partial file, or to anything under a parti
 incremental builds: a later run cannot heal a test that is absent from the map, because there is no
 window to re-record. A dropped test that declared an opaque dependency keeps that declaration with no
 evidence attached — its stale ranges and reads still go — so any in-scope change continues to select
-it. The map's `@load`/`@between`/`@teardown`
-buckets and its per-shard load attribution are not carried: they describe processes that no longer
-exist at the new commit, so a module-scope change in a load-reached file also escalates. The trade is
-explicit: a select-mode recording keeps the map usable for every file it could not touch, and never
-answers a moved line with the old tests.
+it. The earlier map's `@load`/`@between`/`@teardown`
+buckets and its per-shard load attribution are carried for the tests that are carried: a function that
+ran while modules loaded still selects the tests that loaded it. A bucket reference whose function the
+change overlaps is replaced by what this run saw, and the file is marked `partial` when the run did not
+load it. A file loaded by a test that was dropped, is not owed and was not removed is marked
+`partial` too, since that test can no longer be named as an observer. The trade is explicit: a
+select-mode recording keeps the map usable for every file it could not touch, and never answers a
+moved line with the old tests.
 
 A **changed test file** can *add* a test the map cannot name, so the selection says what it cannot
 answer: it selects the tests the map knows in that file and **warns** that a newly added one will not

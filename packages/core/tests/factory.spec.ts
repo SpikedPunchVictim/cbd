@@ -407,6 +407,55 @@ test.group('createCbd', () => {
     }
   })
 
+  test('an incremental build keeps what the earlier map saw run while modules loaded', () => {
+    const { repo, spec, cleanup } = prepared()
+    try {
+      repo.write('src/m.ts', 'export function init() {\n  return 1;\n}\nexport function add() {\n  return 2;\n}\n')
+      const other = join(dirname(spec), 'other.spec.ts')
+      repo.write(relative(realpath(repo.root), other), '// spec\n')
+      repo.write('src/h.ts', 'export function setup() {\n  return 1;\n}\n')
+      const commit = repo.commit('m')
+      const m = join(realpath(repo.root), 'src/m.ts')
+      // Both are seen only by the first process, and only while it loads.
+      const setup = ref(join(realpath(repo.root), 'src/h.ts'), 'setup@0', 1, 3)
+      const body = ref(other, '<module>@0', 1, 1)
+      const [init, add] = [ref(m, 'init@0', 1, 3), ref(m, 'add@0', 4, 6)]
+      const cbd = createCbd({ root: repo.root })
+      // One process calls `init` while it loads; another calls it from inside a test.
+      writeShard(
+        repo.root,
+        'one.ndjson',
+        shardText(commit, [{ title: 'reads', file: other, touches: [] }], { buckets: { load: [init, setup, body] } }),
+      )
+      const second = shardText(commit, [{ title: 'adds', file: spec, touches: [init, add] }])
+      writeShard(repo.root, 'two.ndjson', second)
+      cbd.build()
+      const chosen = (): { mode: string; titles: string[] } => {
+        const { selection, selected } = cbd.select({ commit })
+        return { mode: selection.mode, titles: selected.map((test) => test.title).sort() }
+      }
+      // Only the second process is recorded again.
+      rmSync(join(repo.root, '.cbd', 'shards'), { recursive: true, force: true })
+      writeShard(repo.root, 'two.ndjson', second)
+      cbd.build({ incremental: true })
+
+      repo.write('src/m.ts', 'export function init() {\n  return 9;\n}\nexport function add() {\n  return 2;\n}\n')
+      assert.deepEqual(chosen(), { mode: 'subset', titles: ['adds', 'reads'] })
+      // A function nothing ran at load still selects only its own tests.
+      repo.write('src/m.ts', 'export function init() {\n  return 1;\n}\nexport function add() {\n  return 9;\n}\n')
+      assert.deepEqual(chosen(), { mode: 'subset', titles: ['adds'] })
+      // A helper and a spec the update never saw still narrow to their own tests.
+      repo.write('src/m.ts', 'export function init() {\n  return 1;\n}\nexport function add() {\n  return 2;\n}\n')
+      repo.write('src/h.ts', 'export function setup() {\n  return 9;\n}\n')
+      assert.deepEqual(chosen(), { mode: 'subset', titles: ['reads'] })
+      repo.write('src/h.ts', 'export function setup() {\n  return 1;\n}\n')
+      repo.write(relative(realpath(repo.root), other), '// spec, edited\n')
+      assert.deepEqual(chosen(), { mode: 'subset', titles: ['reads'] })
+    } finally {
+      cleanup()
+    }
+  })
+
   test('requireClean refuses a build over uncommitted changes and names them', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

@@ -5,6 +5,14 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- An incremental build keeps what the earlier map saw run while modules loaded, between tests and at
+  teardown, and which tests loaded each file. It kept only the new run's. A change to a function the
+  earlier map saw run at load, in a file the new run also touched, then selected only the tests that
+  had called it and **missed** the tests that had loaded it. In files the run did not touch, or saw
+  only partly, a change ran everything: most module-level edits after one partial update, and edits
+  to spec files the update did not run. Rebuild a map that was updated incrementally with an earlier
+  build (`cbd build --full`).
+
 - A plain `cbd build` also carries the earlier map forward when a spec file declared a test the run
   did not run. It did so only when a whole file recorded nothing, so merging the shards of a selected
   run, as split jobs do, could drop the unselected tests of files that ran in part. Not under

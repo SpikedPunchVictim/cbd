@@ -201,7 +201,10 @@ export interface CoverageMap {
    * (`untested`, nothing selected, versus `unknown-file`, everything selected).
    */
   seen: string[]
-  /** Names of the shards merged in, for provenance. Indexed by `shardTests`. */
+  /**
+   * Names of the shards merged in, for provenance. `shardTests` starts in this
+   * order; an incremental build appends the lists it carries.
+   */
   shards: string[]
   /**
    * Per shard, the tests that can observe its module-scope state.
@@ -899,11 +902,10 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
  * evidence at all: its line ranges and reads are dropped like any other dropped
  * test's, and the files it used are still poisoned.
  *
- * **Buckets are the new run's.** The base map's `@load`/`@between`/`@teardown`
- * refs and its `shardTests`/`loadShards` describe processes that no longer exist at
- * the new commit. Dropping them makes a module-scope change in a load-reached file
- * escalate to `all`, which is the safe direction and the price of not re-running
- * the suite.
+ * **Buckets are both runs'.** What the base saw run at load, between tests or at
+ * teardown, and which of its tests were in a process that loaded each file, hold
+ * for the tests it carries. A ref whose function was edited is dropped for what
+ * this run saw, and the file is poisoned if this run did not load it.
  */
 /**
  * Map an old-side line range through a diff when its bytes are provably unchanged.
@@ -1125,20 +1127,29 @@ export function carryMap(
     for (const dir of group.dirReads) partial.add(dir)
   }
 
-  // A file the base knew only through a load/teardown/between bucket has no
-  // per-test evidence to carry. The buckets are not carried, so leaving it in
-  // `seen` would answer a later change as "untested" (nothing runs) instead of
-  // the safe `all`; poison it.
-  const baseBucketFiles = new Set(
-    [...base.load, ...base.between, ...base.teardown].map((ref) => ref[0]),
+  // A dropped test stops being an observer of what its process loaded. Owed, it
+  // is selected anyway; otherwise a later change to such a file could be answered
+  // without it, so poison the file.
+  const lost = new Set(
+    base.tests.flatMap((test, index) =>
+      nextKeys.has(keyOf(test)) ||
+      carriedSet.has(index) ||
+      opaqueByTest.has(index) ||
+      owed.has(identity(test)) ||
+      removed(test)
+        ? []
+        : [index],
+    ),
   )
+  for (const [file, shards] of Object.entries(base.loadShards ?? {})) {
+    if (shards.some((shard) => base.shardTests?.[shard]?.some((index) => lost.has(index)))) {
+      partial.add(file)
+    }
+  }
+
   const nextBucketFiles = new Set(
     [...next.load, ...next.between, ...next.teardown].map((ref) => ref[0]),
   )
-  for (const file of base.seen) {
-    if (next.seen.includes(file) || nextBucketFiles.has(file)) continue
-    if (baseBucketFiles.has(file)) partial.add(file)
-  }
   if (base.dirty === true) {
     // A file edited when the base was recorded and not re-recorded now may have
     // been reverted or changed since; it is in no HEAD diff, so `changed` cannot
@@ -1187,32 +1198,31 @@ export function carryMap(
   const files: Record<string, Record<string, FunctionEntry>> = {}
   for (const [file, functions] of Object.entries(next.files)) files[file] = cloneFunctions(functions)
 
-  const addEntry = (
-    file: string,
-    key: string,
-    startLine: number,
-    endLine: number,
-    at: number,
-  ): void => {
-    const target = (files[file] ??= {})
-    // The base and the new run were numbered by different builds, so an equal key
-    // can name two different functions. A function is its name and range: reuse the
-    // key of an entry that is the same function, otherwise take the next free
-    // ordinal for the name rather than widening whatever already holds `key`.
+  const buckets: Record<'load' | 'between' | 'teardown', TouchRef[]> = {
+    load: [...next.load],
+    between: [...next.between],
+    teardown: [...next.teardown],
+  }
+
+  // The base and the new run were numbered by different builds, so an equal key
+  // can name two different functions. A function is its name and range: reuse the
+  // key of an entry that is the same function, otherwise take the next free
+  // ordinal for the name rather than widening whatever already holds `key`.
+  const keyFor = (file: string, key: string, startLine: number, endLine: number): string => {
     const name = key.slice(0, key.lastIndexOf('@'))
     const ordinalOf = (candidate: string): number =>
       Number(candidate.slice(candidate.lastIndexOf('@') + 1))
     let targetKey: string | undefined
     let free = 0
-    for (const [candidate, entry] of Object.entries(target)) {
+    for (const [candidate, entry] of Object.entries(files[file] ?? {})) {
       if (candidate.slice(0, candidate.lastIndexOf('@')) !== name) continue
       if (entry.startLine === startLine && entry.endLine === endLine) targetKey = candidate
       free = Math.max(free, ordinalOf(candidate) + 1)
     }
-    // The buckets are the new run's and keep their own keys. Selection joins a
-    // function to them by `file\0key`, so a carried function must take the key its
-    // bucket ref already uses, and a fresh ordinal must not collide with one.
-    for (const bucket of [next.load, next.between, next.teardown]) {
+    // Selection joins a function to the buckets by `file\0key`, so a carried
+    // function must take the key its bucket ref already uses, and a fresh ordinal
+    // must not collide with one.
+    for (const bucket of [buckets.load, buckets.between, buckets.teardown]) {
       for (const [bucketFile, bucketKey, bucketStart, bucketEnd] of bucket) {
         if (bucketFile !== file || bucketKey.slice(0, bucketKey.lastIndexOf('@')) !== name) continue
         if (targetKey === undefined && bucketStart === startLine && bucketEnd === endLine) {
@@ -1221,12 +1231,49 @@ export function carryMap(
         free = Math.max(free, ordinalOf(bucketKey) + 1)
       }
     }
-    const existing = targetKey === undefined ? undefined : target[targetKey]
+    return targetKey ?? `${name}@${String(free)}`
+  }
+
+  const addEntry = (
+    file: string,
+    key: string,
+    startLine: number,
+    endLine: number,
+    at: number,
+  ): void => {
+    const target = (files[file] ??= {})
+    const targetKey = keyFor(file, key, startLine, endLine)
+    const existing = target[targetKey]
     if (existing === undefined) {
-      target[targetKey ?? `${name}@${String(free)}`] = { startLine, endLine, tests: [at] }
+      target[targetKey] = { startLine, endLine, tests: [at] }
       return
     }
     if (!existing.tests.includes(at)) existing.tests.push(at)
+  }
+
+  // What the base saw run while a module loaded, between tests or at teardown still
+  // happens for the tests carried from it. Dropping it let a change to a function
+  // the base ran at load select only the tests that had called it.
+  for (const bucket of ['load', 'between', 'teardown'] as const) {
+    const held = new Set(buckets[bucket].map((ref) => `${ref[0]}\u0000${ref[1]}`))
+    for (const [file, key, startLine, endLine] of base[bucket]) {
+      let range = { start: startLine, end: endLine }
+      // A module-body ref is about the file, whatever its length is now.
+      if (changed.has(file) && !key.startsWith('<module>')) {
+        const moved = relocate?.(file, range)
+        if (moved === undefined || moved === null) {
+          // Edited: only a run that loaded the file again can say what it does now.
+          if (!nextBucketFiles.has(file)) partial.add(file)
+          continue
+        }
+        range = moved
+        if (base.dirty === true) partial.add(file)
+      }
+      const targetKey = keyFor(file, key, range.start, range.end)
+      if (held.has(`${file}\u0000${targetKey}`)) continue
+      held.add(`${file}\u0000${targetKey}`)
+      buckets[bucket].push([file, targetKey, range.start, range.end])
+    }
   }
 
   for (const [index, at] of newIndex) {
@@ -1293,6 +1340,44 @@ export function carryMap(
     opaque[reason] = [...new Set(opaque[reason]!)].sort((a, b) => a - b)
   }
 
+  // Who loaded each file: this run's processes, and the base's for the tests it
+  // carries. Without the base's half the answer would be too narrow, so a base
+  // that cannot say leaves the map unable to, and such a change answers `all`.
+  const observers: Pick<CoverageMap, 'shardTests' | 'loadShards'> = {}
+  if (base.shardTests !== undefined && base.loadShards !== undefined) {
+    const shardTests = (next.shardTests ?? []).map((members) => [...members])
+    const at = new Map(shardTests.map((members, index) => [members.join(), index]))
+    const baseAt = base.shardTests.map((members) => {
+      const moved = members
+        .map((index) => newIndex.get(index) ?? keptIndex.get(index))
+        .filter((index): index is number => index !== undefined)
+        .sort((a, b) => a - b)
+      if (moved.length === 0) return undefined
+      let index = at.get(moved.join())
+      if (index === undefined) {
+        index = shardTests.push(moved) - 1
+        at.set(moved.join(), index)
+      }
+      return index
+    })
+    const loadShards = new Map(
+      Object.entries(next.loadShards ?? {}).map(([file, shards]) => [file, new Set(shards)]),
+    )
+    for (const [file, shards] of Object.entries(base.loadShards)) {
+      for (const shard of shards) {
+        const index = baseAt[shard]
+        if (index === undefined) continue
+        let set = loadShards.get(file)
+        if (set === undefined) loadShards.set(file, (set = new Set()))
+        set.add(index)
+      }
+    }
+    observers.shardTests = shardTests
+    observers.loadShards = Object.fromEntries(
+      [...loadShards].map(([file, shards]) => [file, [...shards].sort((a, b) => a - b)]),
+    )
+  }
+
   return {
     version: MAP_VERSION,
     commit: next.commit,
@@ -1310,9 +1395,8 @@ export function carryMap(
       [...(next.importReads?.reads ?? []), ...(base.importReads?.reads ?? [])],
       [...(next.importReads?.dirReads ?? []), ...(base.importReads?.dirReads ?? [])],
     ),
-    load: next.load,
-    between: next.between,
-    teardown: next.teardown,
+    ...buckets,
+    ...observers,
     seen: [...new Set([...base.seen, ...next.seen])].sort(),
     shards: [...next.shards, `carried:${base.commit}`],
     ...(unfinished.length === 0 ? {} : { unfinished }),
