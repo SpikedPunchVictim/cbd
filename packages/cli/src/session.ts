@@ -9,8 +9,18 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { createCbd, headCommit, nearestMapCommit, type BuildResult, type CbdConfig } from '@spikedpunch/cbd'
+import { join, relative, sep } from 'node:path'
+import {
+  createCbd,
+  headCommit,
+  loadMap,
+  matchesAnyGlob,
+  nearestMapCommit,
+  type BuildResult,
+  type CbdConfig,
+} from '@spikedpunch/cbd'
+import { dirtyFiles } from '@spikedpunch/cbd/adapter'
+import { suiteLabel } from './args.js'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
 import { notRunLine, reconcile, recordedFailure, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
@@ -112,7 +122,7 @@ export function begin(options: SessionOptions & { select: boolean }): number {
 }
 
 export function runInSession(
-  options: SessionOptions & { cwd: string; exec: string[]; label?: string },
+  options: SessionOptions & { cwd: string; exec: string[]; label?: string; quiet?: boolean },
 ): number {
   const { session, dir } = load(options)
   checkHead(options, session)
@@ -147,7 +157,8 @@ export function runInSession(
       join(dir, 'selection.json'),
       session.selected === undefined ? undefined : session.selected.tests.map((t) => t.title),
     ),
-    stdio: 'inherit',
+    // `update --format json` keeps stdout for the report.
+    stdio: options.quiet === true ? ['inherit', process.stderr, 'inherit'] : 'inherit',
   })
 
   // Adapters derive per-file and service names beside the base, sharing its stem.
@@ -266,4 +277,91 @@ export function finish(
   if (options.build) rmSync(sessionDir(options), { recursive: true, force: true })
   const short = options.requireSelected === true && unexplained(notRun).length > 0
   return { code: failedRun || short ? EXIT.error : EXIT.ok, result, lines }
+}
+
+interface Suite {
+  name: string
+  globs: string[]
+}
+
+/**
+ * `cbd update` — `begin`, one `run` for each suite that has something selected,
+ * then `finish`.
+ *
+ * It asks for edited test files whole, so that a test the edit added runs in this
+ * update and not the next one.
+ */
+export function update(
+  options: SessionOptions & {
+    cwd: string
+    exec: string[]
+    suites: Suite[]
+    quiet: boolean
+    requireSelected: boolean
+    allowFailures: boolean
+  },
+): ReturnType<typeof finish> {
+  const { root, suites } = options
+  const stateDir = options.config.stateDir ?? '.cbd'
+  const within = (file: string): string => relative(root, file).split(sep).join('/')
+  // Refused here, not after the suites have run: `finish` builds nothing from a dirty tree.
+  const dirty = dirtyFiles(root, stateDir, options.config.mapsDir)
+    .map(within)
+    .filter((file) => !file.startsWith('../'))
+  if (dirty.length > 0) {
+    throw new Error(
+      `cbd: update needs a clean tree: ${dirty.slice(0, 10).join(', ')}` +
+        (dirty.length > 10 ? ` and ${String(dirty.length - 10)} more` : ''),
+    )
+  }
+  const config: CbdConfig =
+    options.config.select?.testFilePolicy === 'all'
+      ? options.config
+      : { ...options.config, select: { ...options.config.select, testFilePolicy: 'file' } }
+  const own = { ...options, config }
+
+  begin({ ...own, select: true })
+  const { session } = load(own)
+  const claims = (suite: Suite, file: string): boolean =>
+    matchesAnyGlob(within(file), suite.globs) !== null
+  const claimed = (file: string): boolean => suites.some((suite) => claims(suite, file))
+
+  let due = suites
+  if (session.selected !== undefined) {
+    const { tests, files } = session.selected
+    const named = [...tests.map((test) => test.file), ...files]
+    // A test with no file could be any suite's.
+    if (!named.includes(null)) {
+      due = suites.filter((suite) => named.some((file) => file !== null && claims(suite, file)))
+    }
+    if (due.length === 0 && !nothingSelected(session)) {
+      const lost = [...new Set(named.flatMap((file) => (file === null ? [] : within(file))))]
+      throw new Error(`cbd: none of the selected tests is in a suite: ${lost.join(', ')}`)
+    }
+  } else {
+    // A suite left out here would be carried to the new commit without being owed,
+    // and nothing would select its tests for this change again.
+    const base = nearestMapCommit(root, stateDir, config.mapsDir)
+    const known =
+      base === undefined ? [] : loadMap(root, base, stateDir, config.mapsDir).map.tests
+    const uncovered = [...new Set(known.map((test) => test.file))].filter(
+      (file): file is string => file !== null && existsSync(file) && !claimed(file),
+    )
+    if (uncovered.length > 0) {
+      throw new Error(
+        'cbd: every test has to run, and these test files in the map are in no suite: ' +
+          uncovered.map(within).join(', '),
+      )
+    }
+  }
+
+  for (const suite of due) {
+    // A failure does not stop the others: `finish` judges them all together.
+    runInSession({
+      ...own,
+      label: suiteLabel(suite.name),
+      exec: options.exec.map((word) => word.replaceAll('{suite}', suite.name)),
+    })
+  }
+  return finish({ ...own, build: true })
 }

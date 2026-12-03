@@ -235,6 +235,7 @@ const save = (message) => {
 const cbdCli = (...args) => {
   const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', timeout: 60_000 })
   if (done.status !== 0) throw new Error(`miss-check: cbd ${args.join(' ')}\n${done.stdout}${done.stderr}`)
+  return done.stdout
 }
 const specs = () =>
   readdirSync(join(root, 'out-maps', 'tests'), { recursive: true })
@@ -305,9 +306,18 @@ change('tests/boot-call.spec.ts', "test('plain doubles'", "test('plain doubles a
 change('tests/math.spec.ts', 'import { add, clamp, multiply }', 'import { add, clamp, factorial, multiply }')
 write('tests/math.spec.ts', `${readFileSync(join(root, 'tests/math.spec.ts'), 'utf8')}\ntest('factorial multiplies down', () => {\n  assert.equal(factorial(4), 24)\n})\n`)
 save('edit plain, add a test, rename one')
+// Through `cbd update`, one suite per spec. The glob is on the file the map names.
+const stems = specs().map(stemOf)
+const printed = cbdCli(
+  'update',
+  ...stems.flatMap((stem) => ['--suite', `${stem}=**/${stem}.*`]),
+  '--',
+  process.execPath, 'bin/test-maps.js', '--files=out-maps/tests/{suite}.js',
+)
+const suitesRun = printed.match(/^\S+: recorded/gm)?.length ?? 0
+console.log(`  update ran ${String(suitesRun)} of ${String(stems.length)} suites`)
 // An update that ran every spec would repair whatever it lost.
-if (record() === specs().length) throw new Error('miss-check: the update did not narrow')
-cbdCli('finish')
+if (suitesRun === 0 || suitesRun === stems.length) throw new Error('miss-check: the update did not narrow')
 
 const updated = sweep(run(join(root, '.cbd', 'baseline.ndjson')), true)
 

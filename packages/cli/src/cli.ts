@@ -44,7 +44,7 @@ import { collect } from './collect.js'
 import { EXIT } from './exit.js'
 import { findFlaky, type FlakyResult } from './flaky.js'
 import { DEFAULT_KEEP, gc, type GcResult } from './gc.js'
-import { begin, finish, runInSession } from './session.js'
+import { begin, finish, runInSession, update } from './session.js'
 import { compare, verify } from './verify.js'
 import { logSelection, selectionHistory } from './selection-log.js'
 import { versions } from './version.js'
@@ -95,6 +95,8 @@ Usage:
   cbd run     [--label <name>] -- <test command>
   cbd finish  [--no-build] [--require-selected] [--allow-failures] [--root <dir>]
               [--format json]
+  cbd update  --suite <name>=<glob,...> ... [--require-selected] [--allow-failures]
+              [--root <dir>] [--format json] -- <command with {suite}>
   cbd verify  [--shadow] [--since <ref>] [--root <dir>] [--format json] -- <full test command>
   cbd doctor  [--commit <sha>] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
@@ -125,7 +127,13 @@ that selection, in parallel if wanted; finish builds one map from them. It
 builds nothing when a command failed or recorded nothing, HEAD moved, or the
 tree is dirty, and lists the selected tests that did not run.
 
---allow-failures (collect and finish) updates an existing map although tests
+update is those three for a map that is kept up to date: it runs the command once
+for each --suite that has a selected test, with {suite} replaced by its name, and
+every suite when the answer is "run all". It runs an edited test file whole, so
+that added tests run too, and stops before running anything on a dirty tree or a
+suite table that would leave out tests which have to run.
+
+--allow-failures (collect, finish and update) updates an existing map although tests
 failed, when every failed command recorded a failed test. The failed tests stay
 owed and the exit status stays non-zero. A command that crashed, was killed or
 failed with every recorded test passing still blocks the build.
@@ -716,12 +724,21 @@ function runSession(config: CbdConfig, parsed: ParsedArgs, options: RunOptions):
     })
   }
   if (parsed.command === 'begin') return begin({ ...session, select: parsed.select })
-  const { code, result, lines } = finish({
-    ...session,
-    build: parsed.build,
+  const judged = {
     requireSelected: parsed.requireSelected,
     allowFailures: parsed.allowFailures,
-  })
+  }
+  const { code, result, lines } =
+    parsed.command === 'update'
+      ? update({
+          ...session,
+          ...judged,
+          cwd: options.cwd,
+          exec: parsed.exec,
+          suites: parsed.suites!,
+          quiet,
+        })
+      : finish({ ...session, ...judged, build: parsed.build })
   output(parsed, result, lines, options)
   return code
 }
@@ -801,6 +818,7 @@ export function run(argv: string[], options: RunOptions): number {
       case 'begin':
       case 'run':
       case 'finish':
+      case 'update':
         return runSession(config, parsed, options)
       case 'verify':
         return runVerify(config, parsed, options)

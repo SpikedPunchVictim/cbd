@@ -27,6 +27,7 @@ export type Command =
   | 'begin'
   | 'run'
   | 'finish'
+  | 'update'
   | 'verify'
   | 'doctor'
   | 'gc'
@@ -101,7 +102,7 @@ export interface ParsedArgs {
   emitSelection?: string
   /** `select`: write one v2 selection file per suite here. Absolute. */
   emitSelectionDir?: string
-  /** `select`: the suite name and file globs for `--emit-selection-dir`. */
+  /** `update`, and `select --emit-selection-dir`: each suite's name and file globs. */
   suites?: Array<{ name: string; globs: string[] }>
   /** `select`: answer for this diff file instead of the worktree. Absolute. */
   patch?: string
@@ -130,6 +131,7 @@ const COMMANDS = new Set<string>([
   'begin',
   'run',
   'finish',
+  'update',
   'verify',
   'doctor',
   'gc',
@@ -199,6 +201,7 @@ const ALLOWED: Record<Command, readonly string[]> = {
   begin: ['select'],
   run: ['label'],
   finish: ['build', 'require-selected', 'allow-failures'],
+  update: ['suite', 'require-selected', 'allow-failures'],
   verify: ['since', 'shadow'],
   doctor: ['commit'],
   gc: ['keep'],
@@ -391,6 +394,16 @@ function checkAllowed(command: Command, flags: Map<string, FlagValue>): void {
   }
 }
 
+function checkUpdate(suites: Array<{ name: string }>, exec: string[]): void {
+  if (suites.length === 0) throw new UsageError('update needs at least one --suite <name>=<glob,...>')
+  if (new Set(suites.map((suite) => suiteLabel(suite.name))).size < suites.length) {
+    throw new UsageError('two --suite names are the same once punctuation is written as dashes')
+  }
+  if (!exec.some((word) => word.includes('{suite}'))) {
+    throw new UsageError('update needs a command after -- with {suite} where the suite name goes')
+  }
+}
+
 function checkPositional(
   command: Command,
   positional: string[],
@@ -404,7 +417,7 @@ function checkPositional(
     }
     return
   }
-  if (command === 'run' || command === 'verify') {
+  if (command === 'run' || command === 'verify' || command === 'update') {
     if (exec.length === 0) throw new UsageError(`${command} needs "-- <test command>"`)
     if (positional.length > 0) {
       throw new UsageError(`unexpected argument "${positional[0]}" (put the command after "--")`)
@@ -465,11 +478,16 @@ const stringOf = (flags: Map<string, FlagValue>, name: string): string | undefin
  * what a path segment can safely carry. `_other` is reserved for selected tests no
  * suite claimed.
  */
-function suiteSpec(value: string): { name: string; globs: string[] } {
+/** The `run` label of a suite, which names its shard files. */
+export const suiteLabel = (name: string): string => name.replace(/[^\w-]/g, '-')
+
+/** `update` names no file after a suite, so a runner's own ids (`api:auth`) are accepted there. */
+function suiteSpec(value: string, anyId: boolean): { name: string; globs: string[] } {
   const at = value.indexOf('=')
   if (at <= 0) throw new UsageError(`--suite wants <name>=<glob,...>, not "${value}"`)
   const name = value.slice(0, at)
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name === '_other') {
+  const allowed = anyId ? /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/ : /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+  if (!allowed.test(name) || name === '_other') {
     throw new UsageError(
       `--suite name "${name}" must be letters, digits, dot, dash or underscore (and not "_other")`,
     )
@@ -505,8 +523,10 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   const batch = stringOf(flags, 'batch')
   const emitSelection = stringOf(flags, 'emit-selection')
   const emitSelectionDir = stringOf(flags, 'emit-selection-dir')
-  const suites = (repeated.get('suite') ?? []).map(suiteSpec)
-  if (suites.length > 0 && emitSelectionDir === undefined) {
+  const update = command === 'update'
+  const suites = (repeated.get('suite') ?? []).map((value) => suiteSpec(value, update))
+  if (update) checkUpdate(suites, exec)
+  if (!update && suites.length > 0 && emitSelectionDir === undefined) {
     throw new UsageError('--suite needs --emit-selection-dir <dir>')
   }
   if (emitSelectionDir !== undefined && suites.length === 0) {

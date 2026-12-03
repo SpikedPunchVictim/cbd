@@ -161,9 +161,8 @@ const selection = selectionText === null ? undefined : JSON.parse(selectionText)
 const titles =
   selection === undefined
     ? ['adds', 'reads']
-    : selection.tests !== undefined
-      ? selection.tests.map((test) => test.title)
-      : selection.titles
+    : // Version 3, which names whole files as well, lists its tests under "selected".
+      (selection.tests ?? selection.selected)?.map((test) => test.title) ?? selection.titles
 
 // A v2 shard records byte ranges, not resolved tuples: the fixture's three-line
 // add spans line 1 to the start of line 3, and the script table says which bytes.

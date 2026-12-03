@@ -21,6 +21,7 @@ cbd collect [--no-select] [--no-build] [--shard <path>] -- <test command>
 cbd begin   [--no-select] [--root <dir>] [--format json]
 cbd run     [--label <name>] -- <test command>
 cbd finish  [--no-build] [--root <dir>] [--format json]
+cbd update  --suite <name>=<glob,...> ... -- <command with {suite}>
 cbd verify  [--shadow] [--since <ref>] [--format json] -- <full test command>
 cbd doctor  [--commit <sha>] [--format json]
 cbd gc      [--keep <n>] [--root <dir>] [--format json]
@@ -205,6 +206,36 @@ failed command under the same `--label` and finish again. It lists the tests tha
 selected tests no command ran (`--format json` for a script). `--no-build` reports only, and
 `begin --no-select` runs without narrowing; if a spec the earlier map knows records nothing, its
 tests are carried over, not dropped (`cbd build --full` starts clean). There is one session per checkout: `begin` replaces it.
+
+### `cbd update`
+
+Keeps a map up to date without a full run. It is `begin`, one `run` per suite and `finish`, in one
+command: describe the suites, and say how to run one.
+
+```sh
+pnpm exec cbd update --allow-failures --require-selected \
+  --suite unit='tests/unit/**' --suite api='tests/api/**' \
+  -- npm run test:{suite}
+```
+
+It runs the command once for each suite that has a selected test, with `{suite}` replaced by the
+suite's name, and every suite when the answer is "run all" or there is no map yet. Suites run one
+after another. An edited test file is run whole, whatever `testFilePolicy` says (`"all"` stays
+`"all"`), so a test the edit added runs in this update.
+
+Give every test file a suite. A glob is matched against a test file as the map names it, which for
+a suite run from compiled output is the output. `update` stops before running anything if:
+
+- the tree has uncommitted or untracked files;
+- the answer is "run all" and a test file in the map is in no suite;
+- none of the selected tests is in a suite.
+
+If only some selected tests are in no suite, they are listed as not run and stay owed.
+
+`--allow-failures` and `--require-selected` mean what they do for `finish`. When no map is built
+because a command failed, the session stays: rerun that suite with `cbd run --label <name>` (the
+suite's name, with punctuation written as `-`), then `cbd finish`. When nothing is selected, nothing
+runs and the map stays at its commit.
 
 ### Repeating a recording
 

@@ -1324,3 +1324,124 @@ test.group('selected and not run', () => {
     }
   })
 })
+
+test.group('cbd update', () => {
+  const node = process.execPath
+  type Fixture = ReturnType<typeof prepared>
+  /** `{suite}` is the runner's seventh argument, which it ignores. */
+  const update = (fixture: Fixture, flags: string[], exit = '', failed = '') => {
+    const { root, a, spec, runner } = fixture
+    const log = join(root, '.cbd', 'log.ndjson')
+    return invoke(root, 'update', ...flags, '--', node, runner, log, a, spec, exit, '', failed, '{suite}')
+  }
+  const ran = (out: string[]): string[] =>
+    out.flatMap((line) => /^(\S+): recorded/.exec(line)?.[1] ?? [])
+  const swap = ({ repo }: Fixture): string => {
+    repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+    return repo.commit('swap')
+  }
+  const suites = ['--suite', 'edge:unit=tests/**', '--suite', 'other=elsewhere/**']
+
+  test('runs the suites that have a selected test, and no other, then updates the map', () => {
+    const fixture = prepared()
+    try {
+      assert.equal(invoke(fixture.root, 'build').code, EXIT.ok)
+      const commit = swap(fixture)
+      const done = update(fixture, suites)
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+      assert.deepEqual(ran(done.out), ['edge-unit'])
+      assert.equal(existsSync(join(mapDir(fixture.root), commit)), true)
+
+      // Nothing changed since: nothing to run.
+      const idle = update(fixture, suites)
+      assert.equal(idle.code, EXIT.ok, idle.err.join('\n'))
+      assert.deepEqual(ran(idle.out), [])
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  // Left out of a full run, a suite's tests would be carried to the new commit
+  // without being owed, and nothing would select them for this change again.
+  test('runs every suite when the answer is all, and refuses a table that leaves one out', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root } = fixture
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/new.ts', 'export const added = 1\n')
+      const commit = repo.commit('unmapped')
+      const uncovered = update(fixture, ['--suite', 'other=elsewhere/**'])
+      assert.equal(uncovered.code, EXIT.error)
+      assert.match(uncovered.err.join('\n'), /every test has to run.*in no suite: tests\/a\.spec\.ts/)
+      assert.deepEqual(ran(uncovered.out), [])
+      assert.equal(existsSync(join(mapDir(root), commit)), false)
+
+      const done = update(fixture, suites)
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+      assert.deepEqual(ran(done.out), ['edge-unit', 'other'])
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  test('runs an edited spec whole, so a test the edit added runs now', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root } = fixture
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('tests/a.spec.ts', "import { add } from '../src/a.js'\n// a new test\n")
+      repo.commit('edit the spec')
+      assert.equal(update(fixture, suites).code, EXIT.ok)
+      const selection = JSON.parse(logOf(join(root, '.cbd', 'log.ndjson')).selectionContent!) as {
+        files?: string[]
+      }
+      assert.deepEqual(selection.files, [fixture.spec])
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  test('refuses before running: a dirty tree, tests in no suite, a command without {suite}', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root, a } = fixture
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      swap(fixture)
+      const unclaimed = update(fixture, ['--suite', 'other=elsewhere/**'])
+      assert.equal(unclaimed.code, EXIT.error)
+      assert.match(unclaimed.err.join('\n'), /none of the selected tests is in a suite/)
+
+      repo.write('scratch.txt', 'x')
+      const dirty = update(fixture, suites)
+      assert.equal(dirty.code, EXIT.error)
+      assert.match(dirty.err.join('\n'), /clean tree: scratch\.txt/)
+      assert.deepEqual(ran(dirty.out), [])
+
+      assert.equal(invoke(root, 'update', ...suites, '--', node, a).code, EXIT.usage)
+      assert.equal(invoke(root, 'update', '--', node, '{suite}').code, EXIT.usage)
+      assert.equal(
+        invoke(root, 'update', '--suite', 'a:b=x', '--suite', 'a-b=y', '--', node, '{suite}').code,
+        EXIT.usage,
+      )
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  test('--allow-failures updates the map past a failing test and still exits non-zero', () => {
+    const fixture = prepared()
+    try {
+      assert.equal(invoke(fixture.root, 'build').code, EXIT.ok)
+      const commit = swap(fixture)
+      const refused = update(fixture, suites, '1', 'adds')
+      assert.equal(refused.code, EXIT.error)
+      assert.equal(existsSync(join(mapDir(fixture.root), commit)), false)
+
+      const done = update(fixture, [...suites, '--allow-failures'], '1', 'adds')
+      assert.equal(done.code, EXIT.error)
+      assert.equal(existsSync(join(mapDir(fixture.root), commit)), true)
+    } finally {
+      fixture.cleanup()
+    }
+  })
+})

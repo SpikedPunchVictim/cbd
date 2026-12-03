@@ -579,7 +579,7 @@ export function nearestMapCommit(
  * A rename lists both paths: the old one is gone and the new one is not in the
  * commit, and either may have evidence recorded against it.
  */
-function dirtyFiles(root: string, stateDir: string, mapsDir: string | undefined): string[] {
+export function dirtyFiles(root: string, stateDir: string, mapsDir: string | undefined): string[] {
   try {
     const out = git(root, ['status', '--porcelain', '-z', '--untracked-files=all'])
     const top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
