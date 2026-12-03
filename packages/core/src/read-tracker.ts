@@ -146,11 +146,38 @@ function note(kind: Kind, value: unknown): void {
   }
 }
 
+const MODULE_CODE = /\.[cm]?[jt]sx?$/i
+
+/**
+ * Whether `wrapper` was called by Node's module loader to load code.
+ *
+ * Some Node versions load modules through the public `fs`. Executed code is
+ * coverage's to answer; counting the load as a read made every imported file a
+ * dependency of every test in a one-process run. Imported JSON and other data stay
+ * reads: coverage never sees them.
+ */
+function loadsCode(value: unknown, wrapper: AnyFn): boolean {
+  const path = absolutePathOf(value)
+  if (path === undefined || !MODULE_CODE.test(path)) return false
+  const limit = Error.stackTraceLimit
+  const caller: { stack?: string } = {}
+  Error.stackTraceLimit = 1
+  Error.captureStackTrace(caller, wrapper)
+  const found = String(caller.stack).includes('node:internal/modules/')
+  Error.stackTraceLimit = limit
+  return found
+}
+
 function wrap(original: AnyFn, kind: Kind): AnyFn {
-  return function (this: unknown, ...args: unknown[]) {
+  const wrapper = function (this: unknown, ...args: unknown[]): unknown {
+    // Untracked as a whole: `readFileSync` opens the file through a wrapped `open`.
+    if (suppressed === 0 && kind === 'file' && loadsCode(args[0], wrapper)) {
+      return withoutReadTracking(() => original.apply(this, args))
+    }
     note(kind, args[0])
     return original.apply(this, args)
   }
+  return wrapper
 }
 
 /**
@@ -170,12 +197,15 @@ function opensForRead(flags: unknown): boolean {
 
 /** `open` wrapper: the path is a read only when the flags allow reading. */
 function wrapOpen(original: AnyFn): AnyFn {
-  return function (this: unknown, ...args: unknown[]) {
+  const wrapper = function (this: unknown, ...args: unknown[]): unknown {
     // `open(path, cb)` and `open(path, flags, cb)`: a function is not flags.
     const flags = typeof args[1] === 'function' ? undefined : args[1]
-    if (opensForRead(flags)) note('file', args[0])
+    if (opensForRead(flags) && !(suppressed === 0 && loadsCode(args[0], wrapper))) {
+      note('file', args[0])
+    }
     return original.apply(this, args)
   }
+  return wrapper
 }
 
 function patch(): Array<{ target: Target; name: string; original: AnyFn }> {

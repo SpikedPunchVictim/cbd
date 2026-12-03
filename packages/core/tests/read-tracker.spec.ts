@@ -26,6 +26,8 @@ import {
 } from 'node:fs'
 import { realpath } from '../src/paths.js'
 import { copyFile, cp, open as openHandle, readdir, readFile, readlink } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
@@ -241,6 +243,37 @@ test('withoutReadTracking suppresses tool reads and restores after a throw', () 
     } finally {
       stop()
     }
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('the module loader reading code is not a dependency; imported data is', async () => {
+  const tree = makeTree()
+  try {
+    const esm = join(tree.root, 'esm.mjs')
+    const cjs = join(tree.root, 'cjs.cjs')
+    const data = join(tree.root, 'cases.json')
+    const text = join(tree.root, 'oracle.js')
+    writeFileSync(esm, 'export const one = 1\n')
+    writeFileSync(cjs, 'module.exports = 1\n')
+    writeFileSync(data, '[1]\n')
+    writeFileSync(text, 'export const two = 2\n')
+    const reads: string[] = []
+    const stop = installReadTracking({ noteRead: (path) => reads.push(path), noteReadDir: () => {} })
+    try {
+      await import(pathToFileURL(esm).href)
+      createRequire(import.meta.url)(cjs)
+      await import(pathToFileURL(data).href, { with: { type: 'json' } })
+      // A test reading source as text is still a read.
+      esmReadFileSync(text, 'utf8')
+    } finally {
+      stop()
+    }
+    assert.ok(!reads.includes(esm), 'an imported ES module was recorded as read')
+    assert.ok(!reads.includes(cjs), 'a required module was recorded as read')
+    assert.ok(reads.includes(data), `imported JSON missing: ${reads.join(', ')}`)
+    assert.ok(reads.includes(text), 'a text read of code must stay')
   } finally {
     tree.cleanup()
   }

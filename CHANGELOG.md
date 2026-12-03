@@ -50,6 +50,11 @@ until a tag is pushed and the publish workflow runs.
   under either `testFilePolicy`, and also to data a source module reads while it is imported. Data read
   inside a test stays narrow.
 
+- **Importing a module no longer counts as reading it.** Node 24 loads modules through the public
+  `fs`, which the read tracker watches, so in a one-process runner every imported source was a
+  dependency of every test and any edit selected the whole suite. Loads of JavaScript and TypeScript
+  by Node's module loader are skipped; imported JSON and reads by test or source code still count.
+
 ## 0.2.0 — 2026-11-20
 
 - **A shard with a record after its end record, or the same test identity twice, is refused.** A

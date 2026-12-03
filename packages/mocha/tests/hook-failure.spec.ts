@@ -107,8 +107,7 @@ test('skipped and filtered-out tests are not reported as cut off', () => {
       const { selection, selected } = cbd().select()
       assert.equal(selection.mode, 'subset')
       assert.equal(selection.owed, undefined)
-      // `kept queries` is selected too: both specs are loaded in one process.
-      assert.deepEqual(selected.map((entry) => entry.title).sort(), ['adds', 'kept queries'])
+      assert.deepEqual(selected.map((entry) => entry.title).sort(), ['adds'])
     },
   )
 })

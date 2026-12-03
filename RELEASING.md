@@ -65,6 +65,8 @@ version, dist-tag and whether to dry-run.
 ## Checks before tagging
 
 - `pnpm -r test` is green locally (CI runs it again).
+- `pnpm -r build && pnpm miss-check` reports `misses: 0`. It mutates the fixture one line at a time
+  and requires every test that stops passing to be selected; CI does not run it.
 - `npm pack --dry-run` in a package lists only `dist/src` (and the CLI's
   `bin/cbd.js`, the core's schema, the Jest adapter's `dist/cjs`, and the generated
   `CHANGELOG.md`) — the `files` field is what keeps compiled tests out of the tarball.

@@ -834,6 +834,10 @@ reader of the contents is `reads` (in-process) or `recordOpaque` (a spawned scan
 see for a named file either). Directories are kept even when they do not match `include`, because a
 new entry under them might.
 
+Node's module loader is not a reader of code. Some Node versions load modules through the public
+`fs`; a JavaScript or TypeScript read whose caller is `node:internal/modules` is skipped, because
+executed code is coverage's to answer. Imported JSON and other data stay reads.
+
 A read the adapter could not pin to a spec (a one-process suite's import phase) belongs to every
 test in its shard. The map stores it once, as a `readGroups` entry `{ tests, reads, dirReads }`
 meaning each listed test read each listed file and listed each listed directory, rather than

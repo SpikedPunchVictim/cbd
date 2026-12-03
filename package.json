@@ -10,7 +10,8 @@
   },
   "scripts": {
     "dogfood:record": "node scripts/dogfood.mjs record",
-    "dogfood:select": "node scripts/dogfood.mjs select"
+    "dogfood:select": "node scripts/dogfood.mjs select",
+    "miss-check": "node scripts/miss-check.mjs"
   },
   "devDependencies": {
     "@spikedpunch/cbd-japa": "workspace:*"
