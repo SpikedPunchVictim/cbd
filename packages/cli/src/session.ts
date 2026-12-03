@@ -236,8 +236,8 @@ export function finish(
   ]
 
   const failedRun = result.failedCommands.length > 0
-  // Past failures a map is only ever updated: a spec that failed to load recorded
-  // nothing, and is carried from the earlier map but absent from a first one.
+  // Past failures a map is only ever updated: a first map has no earlier one to fill
+  // in what a failed run left out.
   const past =
     failedRun &&
     options.allowFailures === true &&

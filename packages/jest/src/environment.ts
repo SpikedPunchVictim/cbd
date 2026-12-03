@@ -79,6 +79,7 @@ class CbdEnvironment extends TestEnvironment {
   #opened = new WeakSet<object>()
   #open = 0
   #refused = false
+  #started = false
   #whole: boolean
   /** `--bail` never starts the suites after a failing one, which then have no shard. */
   #bail: boolean
@@ -135,6 +136,12 @@ class CbdEnvironment extends TestEnvironment {
           'cbd: a test failed under --bail, so the run may be cut short; this shard is left ' +
             'incomplete and cbd build will refuse it.\n',
         )
+      } else if (!this.#started) {
+        // A spec that failed to load declared nothing: its tests would be unknown.
+        process.stderr.write(
+          `cbd: ${this.#file ?? 'a test file'} failed to load, so its tests are unknown; this ` +
+            'shard is left incomplete and cbd build will refuse it.\n',
+        )
       } else if (!this.#refused) {
         // Outside every test window: transformed-script coordinates are fetched here.
         await this.#recorder.runEnd()
@@ -157,6 +164,7 @@ class CbdEnvironment extends TestEnvironment {
     // The selection wants this file whole, tests it has never seen included, and
     // `withCbd`'s name pattern would filter them. Recording or not.
     if (event.name === 'run_start' && state && this.#whole) state.testNamePattern = null
+    if (event.name === 'run_start') this.#started = true
     const recorder = this.#recorder
     if (recorder === null) return
     // Every test of the file is known by now, skipped and filtered ones included.

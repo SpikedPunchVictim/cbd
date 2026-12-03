@@ -40,6 +40,9 @@ until a tag is pushed and the publish workflow runs.
 - Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
   read as deleted.
 
+- A Jest spec file that fails to load leaves its shard incomplete, so the build refuses it, as under
+  Vitest and `node:test`.
+
 - `collect --require-selected` and `finish --require-selected` fail the command when a selected test
   did not run.
 

@@ -57,7 +57,8 @@ A suite with known failures can still keep its map current: `--allow-failures` (
 `finish`) builds incrementally on the earlier map when every failed command recorded a failed test.
 The failed tests stay owed, and the exit status stays non-zero. It still builds nothing when a
 command crashed, was killed, or exited non-zero with every recorded test passing, or when there is no
-earlier map: a spec that failed to load records nothing, and a first map would be missing it.
+earlier map to fill in what the failed run left out. A spec file that fails to load leaves a Jest,
+Vitest, japa or `node:test` recording incomplete, so the build refuses it with or without the flag.
 
 A plain `cbd build` whose shards leave out a spec the nearest map knows, or a test a spec declared
 and did not skip, is incremental too, so an unfinished run forgets nothing. `node:test` declares no

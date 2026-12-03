@@ -69,6 +69,11 @@ test('a passing suite under --bail, or a failing one without it, completes', () 
   assert.equal(completes(FAILING, []), true)
 })
 
+test('a spec that fails to load leaves its shard incomplete', () => {
+  // Nothing says which tests it holds, so a map of this run would not know them.
+  assert.equal(completes("throw new Error('not ready')\n", []), false)
+})
+
 test('the shard names every declared test, skipped ones included', () => {
   const spec =
     `test('top', () => {})\ntest.skip('static skip', () => {})\ntest.todo('later')\n` +
