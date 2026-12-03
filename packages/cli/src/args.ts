@@ -49,6 +49,8 @@ export interface ParsedArgs {
   worktree: boolean
   /** Only when `--strict` or `--no-strict` was given; otherwise the config's `strict` decides. */
   strict?: boolean
+  /** `stats`: summarise the logged selections instead of the map. */
+  selections: boolean
   /** `collect`: resolve a selection before running. Default true. */
   select: boolean
   /** `collect`: merge the shards into a map afterwards. Default true. */
@@ -153,6 +155,7 @@ const BOOLEAN_FLAGS = new Set([
   'worktree',
   'strict',
   'select',
+  'selections',
   'build',
   'incremental',
   'full',
@@ -169,7 +172,7 @@ const ALLOWED: Record<Command, readonly string[]> = {
   select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
-  stats: ['commit'],
+  stats: ['commit', 'selections'],
   flaky: [],
   collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service'],
   begin: ['select'],
@@ -582,6 +585,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(allow.length === 0 ? {} : { allow }),
     // Both default on: an automatic run selects, and a collecting run builds.
     select: flags.get('select') !== false,
+    selections: flags.get('selections') === true,
     build: flags.get('build') !== false,
     incremental: flags.get('incremental') === true,
     full: flags.get('full') === true,

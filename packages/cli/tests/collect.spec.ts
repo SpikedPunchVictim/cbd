@@ -1024,6 +1024,29 @@ test.group('cbd doctor', () => {
   })
 })
 
+test.group('cbd stats --selections', () => {
+  test('counts the selections that answered all, and why', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      assert.equal(invoke(root, 'select').code, EXIT.ok)
+      assert.equal(invoke(root, 'select', '--change', 'src/a.ts:1').code, EXIT.ok)
+      repo.write('src/new.ts', 'export const x = 1\n')
+      assert.equal(invoke(root, 'select').code, EXIT.all)
+
+      const answer = invoke(root, 'stats', '--selections', '--format', 'json')
+      assert.deepEqual(JSON.parse(answer.out.join('\n')), {
+        selections: 2,
+        all: 1,
+        causes: [{ why: 'unknown-file', selections: 1, files: [join('src', 'new.ts')] }],
+      })
+    } finally {
+      cleanup()
+    }
+  })
+})
+
 test.group('selected and not run', () => {
   test('collect says why each selected test did not run', () => {
     const { repo, root, spec, cleanup } = prepared()

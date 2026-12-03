@@ -16,7 +16,7 @@ cbd build   [--commit <sha>] [--partial] [--root <dir>] [--format json]
 cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commit <sha>]
 cbd explain <file>[:<line>] [--root <dir>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
-cbd stats   [--commit <sha>] [--root <dir>] [--format json]
+cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
 cbd collect [--no-select] [--no-build] [--shard <path>] -- <test command>
 cbd begin   [--no-select] [--root <dir>] [--format json]
 cbd run     [--label <name>] -- <test command>
@@ -134,6 +134,11 @@ Summarises a map: tests, mapped functions, reached and seen files, untested file
 per test file, functions per file, tests per function, and the widest files. `--format json` prints
 the same object, with `perTestFile`: for each test file the map holds, `tests` mapped, `nonGreen`
 (failed or still owed a run) and `complete`. A file that is not listed was never recorded.
+
+`stats --selections` answers "why does it keep running everything?". `select`, `collect` and `begin`
+each append a line to `.cbd/selections.ndjson` (not `select --change`), and this counts them: how
+many answered `all`, and for each cause how often, with the files it was most often about. The log
+is per checkout and keeps about its last megabyte.
 
 ### `cbd build`
 

@@ -49,6 +49,7 @@ import {
   type CbdConfig,
 } from '@spikedpunch/cbd'
 import { notRunLine, reconcile } from './reconcile.js'
+import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
 import { plural, shown } from './render.js'
 import { UsageError } from './args.js'
@@ -156,6 +157,7 @@ export function planSelection(
   }
 
   const result = options.cbd.select()
+  logSelection(options.config, options.root, result, options.err)
   const files = plural(result.changes.length, 'changed file')
   if (result.selection.mode === 'all') {
     options.out(`running all tests: ${plural(result.selection.reasons.length, 'reason')} for ${files}`)

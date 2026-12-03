@@ -358,6 +358,7 @@ cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commi
 cbd explain <file>[:<line>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
 cbd reaches --batch <rows.json> [--format json]
+cbd stats --selections                     why recent selections answered all
 cbd stats   [--commit <sha>] [--format json]
 cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental] -- <test command>
 cbd begin / run / finish                  one session over several test commands

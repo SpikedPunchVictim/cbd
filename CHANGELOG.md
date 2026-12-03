@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`cbd stats --selections`** counts the selections that answered `all`, by cause and file. Each
+  `select`, `collect` and `begin` is logged to `.cbd/selections.ndjson`.
+
 - A `CBD_SHARD` in a folder that does not exist now creates it, instead of failing with `ENOENT`.
 
 - **`refresh`** (config): each selection also runs that many of the tests whose evidence is oldest,

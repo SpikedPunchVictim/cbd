@@ -46,6 +46,7 @@ import { findFlaky, type FlakyResult } from './flaky.js'
 import { DEFAULT_KEEP, gc, type GcResult } from './gc.js'
 import { begin, finish, runInSession } from './session.js'
 import { compare, verify } from './verify.js'
+import { logSelection, selectionHistory } from './selection-log.js'
 import { versions } from './version.js'
 import {
   batchLines,
@@ -84,7 +85,7 @@ Usage:
   cbd explain <file>[:<line>] [--root <dir>] [--format json]
   cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
   cbd reaches --batch <rows.json> [--format json]
-  cbd stats   [--commit <sha>] [--root <dir>] [--format json]
+  cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
   cbd flaky   [--root <dir>] [--format json]
   cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
               [--target <host:port|ws://url> [--allow-remote]] [--require-service]
@@ -180,7 +181,7 @@ function runBuild(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
-function runSelect(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
+function runSelect(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): number {
   const changes = changesFrom(parsed)
   let result: SelectResult
   try {
@@ -198,6 +199,8 @@ function runSelect(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
     removeEmittedSelections(parsed)
     throw error
   }
+  // `--change` asks "what if"; it is not a run's selection.
+  if (parsed.change === undefined) logSelection(config, parsed.root, result, io.err)
   for (const warning of result.selection.warnings) io.err(`cbd: warning: ${warning}`)
   for (const note of result.selection.notes ?? []) io.err(`cbd: note: ${note}`)
   // A patch made at the repository top level has top-level paths; under a nested
@@ -560,7 +563,12 @@ function runReachesBatch(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
-function runStats(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
+function runStats(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): number {
+  if (parsed.selections) {
+    const history = selectionHistory(config, parsed.root)
+    output(parsed, history.result, history.lines, io)
+    return EXIT.ok
+  }
   const result: StatsResult = cbd.stats(
     parsed.commit === undefined ? {} : { commit: parsed.commit },
   )
@@ -727,14 +735,14 @@ export function run(argv: string[], options: RunOptions): number {
         return runBuild(cbd, parsed, options)
       case 'select':
         return parsed.against === undefined
-          ? runSelect(cbd, parsed, options)
+          ? runSelect(cbd, config, parsed, options)
           : runCompare(config, parsed, options)
       case 'explain':
         return runExplain(cbd, parsed, options)
       case 'reaches':
         return runReaches(cbd, parsed, options)
       case 'stats':
-        return runStats(cbd, parsed, options)
+        return runStats(cbd, config, parsed, options)
       case 'flaky':
         return runFlaky(config, parsed, options)
       case 'collect':
