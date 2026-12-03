@@ -351,7 +351,7 @@ spawns, then builds the map.
 ```sh
 cbd --version
 cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]]
-cbd select  [--since <ref>] [--no-worktree] [--strict] [--commit <sha>]
+cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commit <sha>]
             [--patch <file.diff> | --change <path>:<start>[-<end>]]
             [--emit-selection <path>] [--format text|json|summary]
 cbd explain <file>[:<line>] [--format json]

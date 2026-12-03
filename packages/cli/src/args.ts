@@ -13,6 +13,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { WARNING_CODES } from '@spikedpunch/cbd'
 import { realpath } from '@spikedpunch/cbd/adapter'
 
 export type Command =
@@ -64,6 +65,8 @@ export interface ParsedArgs {
   incremental: boolean
   /** `build`: use these shards alone, even if the run looks incomplete. */
   full: boolean
+  /** `select`: warning codes `--strict` accepts. */
+  allow?: string[]
   /** `run`: names the command, so a rerun of it replaces the earlier one. */
   label?: string
   /** The map commit to carry from; defaults to the nearest map. */
@@ -130,10 +133,11 @@ const VALUE_FLAGS = new Set([
   'order',
   'target',
   'label',
+  'allow',
 ])
 
 /** Flags that may be given more than once; each value is kept. */
-const REPEATABLE = new Set(['suite'])
+const REPEATABLE = new Set(['suite', 'allow'])
 
 const BOOLEAN_FLAGS = new Set([
   'help',
@@ -155,7 +159,7 @@ const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
   build: ['commit', 'partial', 'incremental', 'full', 'base'],
-  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order'],
+  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit'],
@@ -521,6 +525,13 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
       : explicitRoot === undefined
         ? defaultRoot(cwd)
         : canonical(resolve(cwd, explicitRoot))
+  const allow = repeated.get('allow') ?? []
+  const unknownCode = allow.find((code) => !(WARNING_CODES as readonly string[]).includes(code))
+  if (unknownCode !== undefined) {
+    throw new UsageError(
+      `--allow takes a warning code (${WARNING_CODES.join(', ')}), not "${unknownCode}"`,
+    )
+  }
   const strict = flags.get('strict')
   return {
     command,
@@ -549,6 +560,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     // The factory diffs the worktree by default; `--no-worktree` is the HEAD side.
     worktree: flags.get('worktree') !== false,
     ...(typeof strict === 'boolean' ? { strict } : {}),
+    ...(allow.length === 0 ? {} : { allow }),
     // Both default on: an automatic run selects, and a collecting run builds.
     select: flags.get('select') !== false,
     build: flags.get('build') !== false,

@@ -237,6 +237,11 @@ export interface CoverageMap {
    * carry it, and readers that do not know it ignore it.
    */
   dirtyFiles?: string[]
+  /**
+   * Test files whose recording was cut short (`build --partial`): the map may lack
+   * some of their tests, so they run whole until a complete recording.
+   */
+  unfinished?: string[]
 }
 
 export interface MapBuildOptions {
@@ -947,6 +952,12 @@ export function carryMap(
     if (depth === undefined || fullBase === undefined || fullBuiltAt === undefined) return {}
     return { depth: depth + 1, fullBase, fullBuiltAt }
   }
+  const unfinished = [
+    ...new Set([
+      ...(next.unfinished ?? []),
+      ...(base.unfinished ?? []).filter((file) => !ranFiles.has(file)),
+    ]),
+  ].sort()
   const stillOwed = [...(next.nonGreen ?? []), ...owed.values()].sort(
     (a, b) => a.title.localeCompare(b.title) || (a.file ?? '').localeCompare(b.file ?? ''),
   )
@@ -1248,6 +1259,7 @@ export function carryMap(
     teardown: next.teardown,
     seen: [...new Set([...base.seen, ...next.seen])].sort(),
     shards: [...next.shards, `carried:${base.commit}`],
+    ...(unfinished.length === 0 ? {} : { unfinished }),
     ...(partial.size === 0 ? {} : { partial: [...partial].sort() }),
     ...(unhealthy.length === 0 ? {} : { unhealthy }),
     carried: { base: base.commit, tests: carried.length, ...chainOf() },
@@ -1374,6 +1386,9 @@ function mapPaths(
       Object.entries(map.files).map(([file, functions]) => [to(root, file), functions]),
     ),
     ...(map.partial === undefined ? {} : { partial: map.partial.map((path) => to(root, path)) }),
+    ...(map.unfinished === undefined
+      ? {}
+      : { unfinished: map.unfinished.map((path) => to(root, path)) }),
     ...(map.nonGreen === undefined
       ? {}
       : {

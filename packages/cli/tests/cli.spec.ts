@@ -675,6 +675,14 @@ test.group('cbd select', () => {
       assert.equal(invoke(root, 'select', '--strict').code, EXIT.all)
       const relaxed = invoke(root, 'select', '--no-strict')
       assert.notEqual(relaxed.code, EXIT.all, relaxed.out.join('\n'))
+      const allowed = invoke(root, 'select', '--allow', 'dirty-map', '--format', 'json')
+      const { selection } = JSON.parse(allowed.out.join('\n')) as {
+        selection: { mode: string; warningDetails: Array<{ code: string }>; paths: unknown[] }
+      }
+      assert.deepEqual([selection.mode, selection.warningDetails.map((w) => w.code)], ['subset', ['dirty-map']])
+      assert.ok(selection.paths.length > 0)
+      const unknown = invoke(root, 'select', '--allow', 'stale')
+      assert.equal(unknown.code, EXIT.usage)
     } finally {
       cleanup()
     }

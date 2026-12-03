@@ -75,7 +75,7 @@ const HELP = `cbd — run the tests that reach the code you changed
 Usage:
   cbd --version
   cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>]
-  cbd select  [--since <ref>] [--no-worktree] [--strict] [--commit <sha>]
+  cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code> ...]] [--commit <sha>]
               [--patch <file.diff> | --change <path>:<start>[-<end>]]
               [--emit-selection <path>]
               [--emit-selection-dir <dir> --suite <name>=<glob,...> ...]
@@ -181,6 +181,7 @@ function runSelect(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
       ...(changes === undefined ? { worktree: parsed.worktree } : { changes }),
       ...(parsed.order === undefined ? {} : { order: parsed.order }),
       ...(parsed.strict === undefined ? {} : { strict: parsed.strict }),
+      ...(parsed.allow === undefined ? {} : { allow: parsed.allow }),
     })
   } catch (error) {
     // No answer is not "keep the last answer": a runner that ignores our exit

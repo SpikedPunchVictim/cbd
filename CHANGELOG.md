@@ -5,6 +5,13 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **Answers a wrapper can act on.** `selection.warningDetails` gives each warning a stable `code`,
+  and `select --strict --allow <code>` accepts named codes. `selection.paths` has a disposition for
+  every changed path. `stats --format json` gains `perTestFile` (tests, owed tests, whether the
+  recording completed).
+- **A test file recorded only partway runs whole** (`build --partial`), until a complete recording of
+  it. Before, tests the interrupted run never reached were selected by nothing.
+
 - **`cbd begin`, `cbd run`, `cbd finish`.** One selection over several test commands, run in
   parallel if wanted, and one map from them. `finish` refuses a failed or silent command, a moved
   HEAD and a dirty tree, and lists the selected tests that did not run and the tests that failed.

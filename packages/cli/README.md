@@ -13,7 +13,7 @@ pnpm add -D @spikedpunch/cbd-cli @spikedpunch/cbd
 ```sh
 cbd --version
 cbd build   [--commit <sha>] [--partial] [--root <dir>] [--format json]
-cbd select  [--since <ref>] [--no-worktree] [--strict] [--commit <sha>]
+cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commit <sha>]
 cbd explain <file>[:<line>] [--root <dir>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
 cbd stats   [--commit <sha>] [--root <dir>] [--format json]
@@ -88,6 +88,19 @@ case $status in
 esac
 ```
 
+#### Answers a script can act on
+
+`--format json` carries, beside the sentences:
+
+- `selection.warningDetails` — `{ code, message, path? }` for each warning. Codes are stable:
+  `changed-test-file`, `ignored-by-policy`, `unknown-always-select`, `dirty-map`, `old-map`,
+  `chain-expired`, `stale-policy`, `emit-check-skipped`. `--strict --allow <code>` (repeatable) keeps
+  the subset when every warning has an allowed code.
+- `selection.paths` — one `{ path, disposition }` for every changed path (a rename is both):
+  `selected` (with `tests`, the number this path selected), `untested`, `unmapped`, `unchanged` (the
+  runtime module scope did not change), `ignored` (`why`: `include` or `unknownPolicyFor`) or `all`
+  (`why`: the reason). Read `mode` first: some causes of `all` belong to no path.
+
 ### `cbd explain` and `cbd reaches`
 
 `explain` answers "what reaches this file or line?": the functions and the tests whose windows touched
@@ -112,13 +125,16 @@ A bare title that names more than one test is refused; `--file` picks one.
 
 Summarises a map: tests, mapped functions, reached and seen files, untested files, bucket sizes, tests
 per test file, functions per file, tests per function, and the widest files. `--format json` prints
-the same object.
+the same object, with `perTestFile`: for each test file the map holds, `tests` mapped, `nonGreen`
+(failed or still owed a run) and `complete`. A file that is not listed was never recorded.
 
 ### `cbd build`
 
 Merges shards into a map. By default it takes the shards under `.cbd/shards` whose header names the
 target commit, so a stale shard from an earlier run does not leak into a new map. `--partial` accepts a
-shard with no footer (an interrupted run) when that is deliberate.
+shard with no footer (an interrupted run) when that is deliberate. The test files in it are marked
+unfinished: each runs whole on any in-scope change until a complete recording of it. A file the run
+never reached is not known to be missing.
 
 ### `cbd begin`, `cbd run`, `cbd finish`
 

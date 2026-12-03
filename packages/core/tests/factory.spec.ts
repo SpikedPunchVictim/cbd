@@ -579,6 +579,66 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a test file recorded partway runs whole until a complete recording', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const touches = [ref(a, 'add@0', 1, 3)]
+      const killed = writeShard(repo.root, 'killed.ndjson', shardText(commit, [
+        { title: 'first', file: spec, touches },
+      ], { end: false }))
+      const cbd = createCbd({ root: repo.root })
+      cbd.build({ shards: [killed], partial: true })
+      assert.deepEqual(
+        cbd.stats().perTestFile.map(({ tests, nonGreen, complete }) => [tests, nonGreen, complete]),
+        [[1, 0, false]],
+      )
+
+      // The change need not reach anything the file is known to touch.
+      repo.write('src/a.ts', readFileSync(a, 'utf8') + '// trailing\n')
+      const { selection } = cbd.select()
+      assert.deepEqual(selection.files, [spec])
+      assert.ok(selection.reasons.some((reason) => reason.kind === 'unfinished'))
+
+      const whole = writeShard(repo.root, 'whole.ndjson', shardText(commit, [
+        { title: 'first', file: spec, touches },
+      ]))
+      cbd.build({ shards: [whole] })
+      assert.equal(cbd.select().selection.files, undefined)
+      assert.equal(cbd.stats().perTestFile[0]!.complete, true)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('every changed path gets a disposition, and strict can allow a warning by code', () => {
+    const { repo, a, commit, cleanup } = prepared()
+    try {
+      writeShard(repo.root, 'run.ndjson', shardText(commit, [
+        { title: 'adds', file: null, touches: [ref(a, 'add@0', 1, 3)] },
+      ]))
+      const config = {
+        root: repo.root,
+        select: { maxAgeCommits: 0, include: (path: string) => path.endsWith('.ts') },
+      }
+      const cbd = createCbd(config)
+      cbd.build()
+      repo.commit('later')
+      repo.write('src/a.ts', readFileSync(a, 'utf8').replace('a + b', 'b + a'))
+      repo.write('notes.txt', 'x\n')
+
+      const { selection } = cbd.select()
+      assert.deepEqual(
+        selection.paths!.map((entry) => [relative(realpath(repo.root), entry.path), entry.disposition]),
+        [['notes.txt', 'ignored'], [join('src', 'a.ts'), 'selected']],
+      )
+      assert.deepEqual(selection.warningDetails!.map((warning) => warning.code), ['old-map'])
+      assert.equal(cbd.select({ strict: true }).selection.mode, 'all')
+      assert.equal(cbd.select({ strict: true, allow: ['old-map'] }).selection.mode, 'subset')
+    } finally {
+      cleanup()
+    }
+  })
+
   test('stateDir moves both the shards and the map', () => {
     const repo = tempRepo()
     try {

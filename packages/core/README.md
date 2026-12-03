@@ -44,9 +44,10 @@ if (selection.mode === 'all') {
 - `selection.tests` — indices into the map;
 - `selected` — the resolved `{ title, file }` entries;
 - `selection.reasons`, `unmapped`, `untested`, `warnings` — why, in data; `notes` says why an answer is wider than it could be (sound, not doubtful);
+- `selection.warningDetails` (`{ code, message, path? }`) and `selection.paths` (one disposition per changed path);
 - `map` — the commit, age, path and shard list the answer came from.
 
-Options: `since` (default: the map's commit), `worktree` (default `true`), `strict`, `commit`.
+Options: `since` (default: the map's commit), `worktree` (default `true`), `strict`, `allow` (warning codes `strict` accepts), `commit`.
 Selection rules (`include`, `alwaysAll`, `alwaysSelect`, `unknownPolicy`, `betweenPolicy`, `maxAgeCommits`, …) live in
 `select`'s config and are usually loaded from `cbd.config.json` with `loadConfig`.
 

@@ -84,6 +84,11 @@ function reasonLine(root: string, reason: Reason | ExplainReason): string {
       return `${shown(root, reason.file)} (module scope unchanged at runtime per typescript ${reason.typescript}; file-level selection skipped)`
     case 'binding-read':
       return `${shown(root, reason.file)} (binding-read: only functions read ${reason.binding}, proved side-effect free per typescript ${reason.typescript}; ${plural(reasonTests(reason), 'test')})`
+    case 'unfinished':
+      return (
+        `${shown(root, reason.file)} was not recorded to the end: ` +
+        `the whole file runs (${plural(reasonTests(reason), 'test')} mapped)`
+      )
     case 'all':
       return reason.file === undefined
         ? reason.why

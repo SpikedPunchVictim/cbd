@@ -50,6 +50,8 @@ import {
   type SelectConfig,
   type Selection,
   type Verification,
+  type PathDisposition,
+  type SelectionWarning,
 } from './select.js'
 import { scanFromEnv } from './env.js'
 import type { ScanOptions } from './normalize.js'
@@ -151,6 +153,8 @@ export interface SelectOptions {
   since?: string
   /** Diff the map against the working tree (default) or against HEAD. */
   worktree?: boolean
+  /** Warning codes `strict` accepts without running everything. */
+  allow?: string[]
   /** Make a stale or dirty map force `mode: all` (overrides the config). */
   strict?: boolean
   /** Map commit to load. Defaults to HEAD. */
@@ -292,6 +296,11 @@ export interface StatsResult {
   files: number
   /** Files the map has any evidence for, including ones no test reaches. */
   seen: number
+  /**
+   * Every test file the map holds anything for. `complete` is false when its
+   * recording was cut short; a file absent from this list was never recorded.
+   */
+  perTestFile: Array<{ file: string; tests: number; nonGreen: number; complete: boolean }>
   /** Seen files no test reaches: §8.3 rule 6's answer. */
   untested: number
   /**
@@ -393,6 +402,34 @@ export interface Cbd {
   stats(options?: { commit?: string }): StatsResult
   /** Pure: no suite is run, the outcomes are supplied. */
   verify(selection: Selection, changes: Change[], outcomes: GroundTruth): Verification
+}
+
+/** One answer per changed path, so a caller never has to infer one from silence. */
+function dispositions(
+  paths: readonly string[],
+  selection: Selection,
+  ignoredByPolicy: ReadonlySet<string>,
+): PathDisposition[] {
+  const ignored = new Set(selection.ignored)
+  const unmapped = new Set(selection.unmapped)
+  return [...new Set(paths)].sort().map((path): PathDisposition => {
+    const own = selection.reasons.filter((reason) => 'file' in reason && reason.file === path)
+    const forced = own.find((reason) => reason.kind === 'all')
+    if (forced?.kind === 'all') return { path, disposition: 'all', why: forced.why }
+    const tests = new Set(own.flatMap((reason) => ('tests' in reason ? reason.tests : [])))
+    if (tests.size > 0) return { path, disposition: 'selected', tests: tests.size }
+    if (selection.files?.includes(path)) {
+      return { path, disposition: 'selected', tests: 0, why: 'whole-file' }
+    }
+    if (ignored.has(path)) {
+      const why = ignoredByPolicy.has(path) ? 'unknownPolicyFor' : 'include'
+      return { path, disposition: 'ignored', why }
+    }
+    if (own.some((reason) => reason.kind === 'module-scope-unchanged')) {
+      return { path, disposition: 'unchanged' }
+    }
+    return { path, disposition: unmapped.has(path) ? 'unmapped' : 'untested' }
+  })
 }
 
 function gitIgnores(root: string, path: string): boolean {
@@ -880,6 +917,12 @@ export function createCbd(configured: CbdConfig): Cbd {
         keepDir: (path) => inside(path, root),
       })
       const unseenCode = markUnseenCode(root, stateDir, map)
+      // Only a partial build accepts a shard with no end record.
+      const unfinished = inputs
+        .filter((input) => !input.records.some((record) => record.type === 'end'))
+        .flatMap((input) => input.records)
+        .flatMap((record) => (record.type === 'test' && record.file !== null ? [record.file] : []))
+      if (unfinished.length > 0) map.unfinished = [...new Set(unfinished)].sort()
       // Dirty is anything changed under the root, or outside it and run here: a
       // sibling package's edit is part of what was recorded.
       const executed = new Set([
@@ -1158,6 +1201,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         ...(config.configFile === undefined ? {} : { configFile: config.configFile }),
         ...(configChanged ? { configChanged: true } : {}),
         ...(options.strict === undefined ? {} : { strict: options.strict }),
+        ...(options.allow === undefined ? {} : { allow: options.allow }),
         ...(options.order === undefined ? {} : { order: options.order }),
       }, {
         commit: info.commit,
@@ -1167,14 +1211,21 @@ export function createCbd(configured: CbdConfig): Cbd {
         builtAt: info.builtAt,
       })
       const stale = stalePolicyWarnings(root, config.select?.unknownPolicyFor)
+      const added: SelectionWarning[] = [
+        ...stale.map((message) => ({ code: 'stale-policy' as const, message })),
+        ...emitChecked.warnings.map((message) => ({ code: 'emit-check-skipped' as const, message })),
+      ]
       const selection: Selection = {
         ...base,
         // The factory's list is what the scope filter dropped; `select` adds the
         // paths an `unknownPolicyFor` entry deliberately ignored. Merge both.
         ignored: [...new Set([...ignored, ...base.ignored])].sort(),
-        ...(stale.length === 0 && emitChecked.warnings.length === 0
+        ...(added.length === 0
           ? {}
-          : { warnings: [...base.warnings, ...stale, ...emitChecked.warnings] }),
+          : {
+              warnings: [...base.warnings, ...added.map((warning) => warning.message)],
+              warningDetails: [...(base.warningDetails ?? []), ...added],
+            }),
         ...(emitChecked.notes.length === 0 ? {} : { notes: emitChecked.notes }),
       }
       // A test whose file is gone cannot run again; naming it would only make a
@@ -1203,6 +1254,18 @@ export function createCbd(configured: CbdConfig): Cbd {
             ...(ordinal === undefined ? {} : { ordinal }),
           })),
       ]
+      selection.paths = dispositions(
+        // A rename is two paths, and `select` answers for each.
+        allChanges
+          .flatMap((change) =>
+            change.status === 'R' && change.from !== undefined
+              ? [change.path, change.from]
+              : [change.path],
+          )
+          .filter((path) => !inside(path, stateRoot)),
+        selection,
+        new Set(base.ignored),
+      )
       const duration = (entry: TestEntry): number => entry.durationMs ?? 0
       const chosen = selection.mode === 'all' ? loaded.map.tests : selected
       return {
@@ -1369,6 +1432,19 @@ export function createCbd(configured: CbdConfig): Cbd {
         perFile.set(test.file, (perFile.get(test.file) ?? 0) + 1)
       }
       const counts = [...perFile.values()]
+      const owedPerFile = new Map<string, number>()
+      for (const { file } of map.nonGreen ?? []) {
+        if (file !== null) owedPerFile.set(file, (owedPerFile.get(file) ?? 0) + 1)
+      }
+      const unfinished = new Set(map.unfinished ?? [])
+      const perTestFile = [...new Set([...perFile.keys(), ...owedPerFile.keys(), ...unfinished])]
+        .sort()
+        .map((file) => ({
+          file,
+          tests: perFile.get(file) ?? 0,
+          nonGreen: owedPerFile.get(file) ?? 0,
+          complete: !unfinished.has(file),
+        }))
 
       // The function index, read once for both the distributions and the inverse.
       let functions = 0
@@ -1445,6 +1521,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         files: Object.keys(map.files).length,
         seen: map.seen.length,
         untested: untestedFiles.length,
+        perTestFile,
         untestedFiles,
         buckets: {
           load: map.load.length,

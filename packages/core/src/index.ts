@@ -122,6 +122,10 @@ export {
   type SelectConfig,
   type Selection,
   type Verification,
+  WARNING_CODES,
+  type WarningCode,
+  type SelectionWarning,
+  type PathDisposition,
 } from './select.js'
 
 /**

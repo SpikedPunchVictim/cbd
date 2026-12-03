@@ -792,7 +792,8 @@ source changes.
 | a file touched by `@between` only | its tests cannot be known; `mode: all` by default (`betweenPolicy`) |
 | a change matches an `alwaysSelect` entry's `when`, or the entry has no `when` | the named tests are added, with reason `always`; an entry the map cannot resolve forces `mode: all` and warns |
 | a changed file is outside `include` and no rule claims it | ignored, and named in `selection.ignored` |
-| the map is `dirty` or older than `maxAgeCommits` | the selection carries a warning; `--strict` makes it `mode: all` |
+| the map is `dirty` or older than `maxAgeCommits` | the selection carries a warning with a code; `--strict` makes it `mode: all` unless `--allow` names every code |
+| a test file was recorded only partway (`build --partial`) | the whole file runs on any in-scope change, reason `unfinished`, until a complete recording |
 | the map is `maxUpdates` or more partial updates from a full build, or the last full build is more than `maxFullAgeCommits` commits old | `mode: all`, reason `chain-expired`, with or without `strict`. A carried map records `carried.depth`, `fullBase` and `fullBuiltAt`; "full" means every test of the base ran again (or no longer exists), not how the build was invoked. A chain without these facts is past any limit |
 
 A **pure insertion** has no old-side line range — git writes it as `@@ -N,0 +M,K @@` — so it cannot
@@ -1190,7 +1191,7 @@ cbd collect [--target <host:port|ws://url> [--allow-remote]] -- <test command>
 cbd build [--commit <sha>] [--partial] [--gzip]
       merge shards for a commit into .cbd/maps/<commit>
 
-cbd select [--since <ref>] [--worktree] [--strict] [--format json|lines|japa-args|vitest-args|jest-args]
+cbd select [--since <ref>] [--worktree] [--strict [--allow <code>]] [--format json|lines|japa-args|vitest-args|jest-args]
       print the selection; exit 0 for a subset, 3 for "all", so scripts can branch on it
 
 cbd explain <file>[:<line>]         which tests reach this, and through which functions
