@@ -33,6 +33,10 @@ until a tag is pushed and the publish workflow runs.
 - `verify` no longer reports nothing missed when the command failed and a skipped test file recorded
   nothing, as one that fails to load does.
 
+- `collect --allow-failures` and `finish --allow-failures` update an existing map although tests
+  failed, when every failed command recorded a failed test. The failed tests stay owed and the exit
+  status stays non-zero.
+
 - `collect --require-selected` and `finish --require-selected` fail the command when a selected test
   did not run.
 

@@ -140,7 +140,7 @@ Every adapter follows the same pattern:
 2. Run the suite through `cbd collect`. The first run has no map, so it records every test and builds
    one. Later runs narrow to the tests the working-tree change reaches, record them, and update the
    map incrementally, so the tests that were skipped stay in it. A run whose test command fails
-   builds no map and leaves the existing one as it was. Use `--no-select` to record the full suite
+   builds no map and leaves the existing one as it was, unless `--allow-failures` is passed. Use `--no-select` to record the full suite
    on purpose, for example on `main` in CI. A spec the earlier map knows that records nothing keeps
    its tests; `cbd build --full` starts clean.
    Several runner processes may share one `CBD_SHARD`: each writes its own file beside it.

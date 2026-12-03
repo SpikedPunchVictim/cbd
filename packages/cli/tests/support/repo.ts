@@ -122,14 +122,14 @@ export function shardText(
  * A suite that obeys CBD's environment instead of a framework.
  *
  * Arguments, in order: a log path (so a test can see what `collect` passed), the
- * source and spec paths it credits, an exit code, and optionally a signal to die
- * by. With a selection file it records exactly those titles; without one it records
+ * source and spec paths it credits, an exit code, optionally a signal to die by
+ * (empty for none), and a title to record as failed. With a selection file it records exactly those titles; without one it records
  * both, which is what "the runner ran everything" looks like from here.
  */
 export const RUNNER = `import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const [logPath, src, spec, exitCode = '0', signal] = process.argv.slice(2)
+const [logPath, src, spec, exitCode = '0', signal, failed] = process.argv.slice(2)
 const selectionPath = process.env.CBD_SELECTION
 const selectionText = selectionPath === undefined ? null : readFileSync(selectionPath, 'utf8')
 appendFileSync(
@@ -150,7 +150,7 @@ const commit = process.env.CBD_COMMIT
 const header = { type: 'shard', version: 2, commit, pid: process.pid, startedAt: 'T0' }
 
 // A header with no footer is exactly the shape a SIGKILL leaves behind.
-if (signal !== undefined) {
+if (signal) {
   writeFileSync(shard, JSON.stringify(header) + '\\n')
   process.kill(process.pid, signal)
 }
@@ -184,7 +184,7 @@ for (const title of titles) {
     type: 'test',
     title,
     file: spec,
-    status: 'passed',
+    status: title === failed ? 'failed' : 'passed',
     durationMs: 1,
     touches: { 1: [[start, end]] },
   })

@@ -48,7 +48,7 @@ import {
   type Cbd,
   type CbdConfig,
 } from '@spikedpunch/cbd'
-import { notRunLine, reconcile, unexplained } from './reconcile.js'
+import { notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
 import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
 import { plural, shown } from './render.js'
@@ -83,6 +83,8 @@ export interface CollectOptions {
   repeat?: number
   /** Exit 1 when a selected test did not run and its file does not say why. */
   requireSelected?: boolean
+  /** Update the map although tests failed, when the failures explain the exit. */
+  allowFailures?: boolean
   out(line: string): void
   err(line: string): void
 }
@@ -414,7 +416,7 @@ export function collect(options: CollectOptions): number {
       missing = unexplained(notRun).length
     }
     const required = options.requireService === true || options.config.requireService === true
-    if (required && status === 0 && !written.some((path) => path.endsWith('.service.ndjson'))) {
+    if (required && (status === 0 || options.allowFailures === true) && !written.some((path) => path.endsWith('.service.ndjson'))) {
       err(
         'cbd: no service shard was recorded, so the service was never attached; no map was ' +
           'built. Check that it starts with the instrument and the same CBD_SOCKET_DIR.',
@@ -424,10 +426,17 @@ export function collect(options: CollectOptions): number {
     // A failed run is an incomplete recording: the tests that failed are not in
     // the shard as passing, so a map built from it would stop selecting them. The
     // previous map, if any, is the better answer.
-    if (status !== 0 && options.build && wroteShard) {
+    // Opted in, a recorded failure updates an existing map: the failed tests are
+    // owed. See `finish` for why a first map is not built this way.
+    const past =
+      status !== 0 &&
+      options.allowFailures === true &&
+      recordedFailure(written) &&
+      nearestMapCommit(options.root, stateDir, options.config.mapsDir) !== undefined
+    if (status !== 0 && !past && options.build && wroteShard) {
       err('cbd: no map was built from the failed run; fix the failures and collect again')
     } else if (options.build && wroteShard) {
-      const failure = buildAfterRun(options, stateDir, written, plan, out, err)
+      const failure = buildAfterRun(past ? { ...options, incremental: true } : options, stateDir, written, plan, out, err)
       if (failure !== null) return failure
     }
 

@@ -89,11 +89,12 @@ Usage:
   cbd flaky   [--root <dir>] [--format json]
   cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
               [--target <host:port|ws://url> [--allow-remote]] [--require-service]
-              [--require-selected] [--repeat <n>]
+              [--require-selected] [--allow-failures] [--repeat <n>]
               -- <test command>
   cbd begin   [--no-select] [--root <dir>] [--format json]
   cbd run     [--label <name>] -- <test command>
-  cbd finish  [--no-build] [--require-selected] [--root <dir>] [--format json]
+  cbd finish  [--no-build] [--require-selected] [--allow-failures] [--root <dir>]
+              [--format json]
   cbd verify  [--shadow] [--since <ref>] [--root <dir>] [--format json] -- <full test command>
   cbd doctor  [--commit <sha>] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
@@ -123,6 +124,11 @@ commands. begin selects and remembers HEAD; each run records one command under
 that selection, in parallel if wanted; finish builds one map from them. It
 builds nothing when a command failed or recorded nothing, HEAD moved, or the
 tree is dirty, and lists the selected tests that did not run.
+
+--allow-failures (collect and finish) updates an existing map although tests
+failed, when every failed command recorded a failed test. The failed tests stay
+owed and the exit status stays non-zero. A command that crashed, was killed or
+failed with every recorded test passing still blocks the build.
 
 verify runs the whole suite and lists the failing tests the selection would have
 skipped; it exits 1 if there is one. With --shadow it exits with the command's own
@@ -701,6 +707,7 @@ function runSession(config: CbdConfig, parsed: ParsedArgs, options: RunOptions):
     ...session,
     build: parsed.build,
     requireSelected: parsed.requireSelected,
+    allowFailures: parsed.allowFailures,
   })
   output(parsed, result, lines, options)
   return code
@@ -725,6 +732,7 @@ function runCollect(
     allowRemote: parsed.allowRemote,
     requireService: parsed.requireService,
     requireSelected: parsed.requireSelected,
+    allowFailures: parsed.allowFailures,
     ...(parsed.repeat === undefined ? {} : { repeat: parsed.repeat }),
     ...(parsed.target === undefined ? {} : { target: parsed.target }),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),

@@ -10,10 +10,10 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createCbd, headCommit, type BuildResult, type CbdConfig } from '@spikedpunch/cbd'
+import { createCbd, headCommit, nearestMapCommit, type BuildResult, type CbdConfig } from '@spikedpunch/cbd'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
-import { notRunLine, reconcile, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
+import { notRunLine, reconcile, recordedFailure, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
 import { plural, shown } from './render.js'
 
 interface Session {
@@ -179,7 +179,11 @@ export interface FinishResult {
 }
 
 export function finish(
-  options: SessionOptions & { build: boolean; requireSelected?: boolean },
+  options: SessionOptions & {
+    build: boolean
+    requireSelected?: boolean
+    allowFailures?: boolean
+  },
 ): { code: number; result: FinishResult; lines: string[] } {
   const { session, dir } = load(options)
   checkHead(options, session)
@@ -196,7 +200,10 @@ export function finish(
     notRun: [],
   }
   const shards: string[] = []
+  /** Failed commands that no recorded test failure explains. */
+  let unexplainedCommands = 0
   for (const run of runs) {
+    const own = run.shards.map((name) => join(dir, name))
     const why =
       run.status === undefined
         ? 'did not finish'
@@ -207,8 +214,12 @@ export function finish(
             : run.shards.length === 0
               ? 'recorded no shard'
               : undefined
-    if (why !== undefined) result.failedCommands.push({ label: run.label, why })
-    shards.push(...run.shards.map((name) => join(dir, name)))
+    if (why !== undefined) {
+      result.failedCommands.push({ label: run.label, why })
+      const exited = run.signal === undefined && run.status !== undefined && run.status !== 0
+      if (!exited || !recordedFailure(own)) unexplainedCommands += 1
+    }
+    shards.push(...own)
   }
 
   const { failed, notRun } = reconcile(
@@ -224,7 +235,16 @@ export function finish(
     ...notRun.map((test) => notRunLine(options.root, test)),
   ]
 
-  if (result.failedCommands.length > 0) {
+  const failedRun = result.failedCommands.length > 0
+  // Past failures a map is only ever updated: a spec that failed to load recorded
+  // nothing, and is carried from the earlier map but absent from a first one.
+  const past =
+    failedRun &&
+    options.allowFailures === true &&
+    unexplainedCommands === 0 &&
+    nearestMapCommit(options.root, options.config.stateDir ?? '.cbd', options.config.mapsDir) !==
+      undefined
+  if (failedRun && !past) {
     lines.push('no map was built; rerun the failed commands, then finish again')
     return { code: EXIT.error, result, lines }
   }
@@ -233,7 +253,7 @@ export function finish(
     const built = createCbd({ ...options.config, requireClean: true }).build({
       commit: session.commit,
       shards,
-      ...(session.selected === undefined ? {} : { incremental: true }),
+      ...(session.selected === undefined && !past ? {} : { incremental: true }),
       ...(session.base === undefined ? {} : { base: session.base }),
     })
     result.built = built
@@ -245,5 +265,5 @@ export function finish(
   if (runs.length === 0) lines.push('nothing to build: 0 tests were selected')
   if (options.build) rmSync(sessionDir(options), { recursive: true, force: true })
   const short = options.requireSelected === true && unexplained(notRun).length > 0
-  return { code: short ? EXIT.error : EXIT.ok, result, lines }
+  return { code: failedRun || short ? EXIT.error : EXIT.ok, result, lines }
 }

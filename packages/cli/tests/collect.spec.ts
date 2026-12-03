@@ -871,6 +871,63 @@ test.group('cbd begin, run, finish', () => {
     }
   })
 
+  test('--allow-failures updates the map past a recorded test failure, and owes it', () => {
+    for (const command of ['finish', 'collect'] as const) {
+      const { repo, root, a, spec, runner, cleanup } = prepared()
+      try {
+        const log = join(root, '.cbd', 'log.ndjson')
+        assert.equal(invoke(root, 'build').code, EXIT.ok)
+        repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+        repo.commit('swap')
+        const failing = [node, runner, log, a, spec, '1', '', 'adds']
+        let done
+        if (command === 'finish') {
+          assert.equal(invoke(root, 'begin').code, EXIT.ok)
+          assert.equal(invoke(root, 'run', '--', ...failing).code, 1)
+          assert.equal(invoke(root, 'finish').code, EXIT.error)
+          assert.equal(existsSync(join(mapDir(root), repo.head())), false)
+          done = invoke(root, 'finish', '--allow-failures')
+        } else {
+          done = invoke(root, 'collect', '--allow-failures', '--', ...failing)
+        }
+        // The command still failed; only the map is updated.
+        assert.equal(done.code, 1, `${command}: ${done.err.join('\n')}`)
+        assert.equal(existsSync(join(mapDir(root), repo.head())), true, command)
+        assert.match(invoke(root, 'select').out.join('\n'), /adds/, command)
+      } finally {
+        cleanup()
+      }
+    }
+  })
+
+  test('--allow-failures still builds nothing with no recorded failure or no earlier map', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      const log = join(root, '.cbd', 'log.ndjson')
+      const attempt = (...extra: string[]): number[] => {
+        const failing = [node, runner, log, a, spec, '1', ...extra]
+        assert.equal(invoke(root, 'begin').code, EXIT.ok)
+        assert.equal(invoke(root, 'run', '--', ...failing).code, 1)
+        return [
+          invoke(root, 'finish', '--allow-failures').code,
+          invoke(root, 'collect', '--allow-failures', '--', ...failing).code,
+        ]
+      }
+      // No earlier map: a spec that failed to load would be missing from a first one.
+      assert.deepEqual(attempt('', 'adds'), [EXIT.error, 1])
+      assert.equal(existsSync(mapDir(root)), false)
+
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      repo.commit('swap')
+      // Exited 1 with every test passing: whatever broke is not in the shard.
+      assert.deepEqual(attempt(), [EXIT.error, 1])
+      assert.equal(existsSync(join(mapDir(root), repo.head())), false)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('finish refuses a moved HEAD and a dirty tree, and run without begin is refused', () => {
     const { repo, root, a, spec, runner, cleanup } = prepared()
     try {

@@ -82,6 +82,10 @@ export function reconcile(
   }
 }
 
+/** Whether these shards say a test ran and failed: what explains a non-zero exit. */
+export const recordedFailure = (shards: readonly string[]): boolean =>
+  reconcile([], [], shards).failed.length > 0
+
 /** Not run for a reason the test file itself does not give: a skip or a rename is its own. */
 export const unexplained = (notRun: readonly NotRun[]): NotRun[] =>
   notRun.filter((test) => test.why === 'file-not-run' || test.why === 'not-run')

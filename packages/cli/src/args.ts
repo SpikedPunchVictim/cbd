@@ -73,6 +73,8 @@ export interface ParsedArgs {
   repeat?: number
   /** `collect`/`finish`: fail when a selected test did not run. */
   requireSelected: boolean
+  /** `collect`/`finish`: update the map although tests failed. */
+  allowFailures: boolean
   /** `build`/`collect`: carry untouched tests forward from an earlier map. */
   incremental: boolean
   /** `build`: use these shards alone, even if the run looks incomplete. */
@@ -178,6 +180,7 @@ const BOOLEAN_FLAGS = new Set([
   'allow-remote',
   'require-service',
   'require-selected',
+  'allow-failures',
   'variance',
 ])
 
@@ -192,10 +195,10 @@ const ALLOWED: Record<Command, readonly string[]> = {
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit', 'selections'],
   flaky: [],
-  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service', 'require-selected', 'repeat'],
+  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service', 'require-selected', 'allow-failures', 'repeat'],
   begin: ['select'],
   run: ['label'],
-  finish: ['build', 'require-selected'],
+  finish: ['build', 'require-selected', 'allow-failures'],
   verify: ['since', 'shadow'],
   doctor: ['commit'],
   gc: ['keep'],
@@ -596,6 +599,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     allowRemote,
     requireService: flags.get('require-service') === true,
     requireSelected: flags.get('require-selected') === true,
+    allowFailures: flags.get('allow-failures') === true,
     variance: flags.get('variance') === true,
     ...(file === undefined ? {} : { file }),
     ...(keep === undefined ? {} : { keep }),
