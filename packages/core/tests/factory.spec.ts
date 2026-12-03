@@ -693,6 +693,31 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a test deleted from an edited spec leaves nothing partial', () => {
+    for (const edited of [true, false]) {
+      const { repo, a, spec, cleanup } = prepared()
+      try {
+        const cbd = createCbd({ root: repo.root })
+        cbd.build()
+        repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+        if (edited) repo.write('tests/a.spec.ts', "// 'reads' is gone\n")
+        const next = repo.commit('next')
+        const lines = shardText(next, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }])
+          .trimEnd()
+          .split('\n')
+        lines.splice(1, 0, JSON.stringify({ type: 'declared', file: spec, titles: ['adds'] }))
+        writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
+        cbd.build({ incremental: true })
+        const partial = loadMap(repo.root, next).map.partial ?? []
+        // With the spec untouched the title may only be hidden, say by an environment
+        // variable, so what it ran stays in doubt.
+        assert.equal(partial.length > 0, !edited, partial.join())
+      } finally {
+        cleanup()
+      }
+    }
+  })
+
   test('an incremental build treats a rename as a change to both paths', () => {
     const { repo, commit, cleanup } = prepared()
     try {

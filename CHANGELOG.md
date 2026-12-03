@@ -40,6 +40,10 @@ until a tag is pushed and the publish workflow runs.
 - Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
   read as deleted.
 
+- Deleting or renaming a test no longer makes the next change to what it ran select everything,
+  when the update's diff includes its spec file. Not with compiled specs, whose files no diff names,
+  or under `node:test`.
+
 - A plain `cbd build` of a run filtered with `vitest -t` or `.only` keeps the filtered-out tests.
 
 - A Jest spec file that fails to load leaves its shard incomplete, so the build refuses it, as under
@@ -133,8 +137,7 @@ until a tag is pushed and the publish workflow runs.
   reaching the changed code was still failing. A subset selection now names these tests
   (`selection.owed`, and in the emitted selection file), an incremental build carries them forward
   (marked `carried`, which `cbd flaky` does not count as a failure at that commit), and an entry is
-  dropped once the test passes or its file is deleted. A renamed or deleted test in a file that still
-  exists stays listed until a full build.
+  dropped once the test passes or is deleted.
 - **A test that failed when re-run is no longer carried as passing.** An incremental build counted
   only passing tests as re-run, so the map could hold the same test as green and failed at once.
 
