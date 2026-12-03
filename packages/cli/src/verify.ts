@@ -13,6 +13,7 @@ import { parseShard } from '@spikedpunch/cbd/adapter'
 import { childEnv, collectShardName, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
 import { plural, shown } from './render.js'
+import { logVerification } from './selection-log.js'
 
 export interface TestName {
   file: string | null
@@ -44,64 +45,79 @@ export interface VerifyOptions {
   since?: string
   /** Send the command's stdout to stderr, so the report has stdout to itself. */
   quiet: boolean
+  /**
+   * Shadow mode: this is the real test run. Exit with the command's status
+   * whatever the verdict, and run the suite even when nothing can be verified.
+   */
+  shadow: boolean
 }
 
-export function verify(options: VerifyOptions): {
-  code: number
-  result: VerifyResult
-  lines: string[]
-} {
-  // Before the run: the suite may write files, and the question is about the change.
-  const { selection, selected } = createCbd(options.config).select(
-    options.since === undefined ? {} : { since: options.since },
-  )
+interface Suite {
+  status: number
+  /** Parses what the run recorded; throws when its outcomes cannot be known. */
+  outcomes(): Array<{ file: string | null; title: string; status: string }>
+  remove(): void
+}
+
+function runSuite(options: VerifyOptions): Suite {
   const dir = join(options.root, options.config.stateDir ?? '.cbd', 'verify')
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-
-  let status: number
-  const ran: Array<{ file: string | null; title: string; status: string }> = []
-  let cutShort = false
-  let shards: string[]
-  try {
-    const command = spawnPlan(options.exec)
-    const child = spawnSync(command.file, command.args, {
-      shell: command.shell,
-      cwd: options.cwd,
-      env: childEnv(
-        { config: options.config, commit: headCommit(options.root), allowRemote: false },
-        join(dir, collectShardName(new Date(), process.pid)),
-        join(dir, 'selection.json'),
-        undefined,
-      ),
-      stdio: options.quiet ? ['inherit', process.stderr, 'inherit'] : 'inherit',
-    })
-    if (child.error !== undefined) {
-      throw new Error(`cbd: could not run ${options.exec[0]}: ${child.error.message}`)
-    }
-    status = child.status ?? EXIT.error
-    shards = readdirSync(dir).filter((name) => name.endsWith('.ndjson'))
-    for (const name of shards) {
-      const path = join(dir, name)
-      const records = parseShard(readFileSync(path, 'utf8'), path, { allowIncomplete: true })
-      if (!records.some((record) => record.type === 'end')) cutShort = true
-      for (const record of records) {
-        if (record.type === 'test' && record.status !== 'skipped') ran.push(record)
-      }
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+  const command = spawnPlan(options.exec)
+  const child = spawnSync(command.file, command.args, {
+    shell: command.shell,
+    cwd: options.cwd,
+    env: childEnv(
+      { config: options.config, commit: headCommit(options.root), allowRemote: false },
+      join(dir, collectShardName(new Date(), process.pid)),
+      join(dir, 'selection.json'),
+      undefined,
+    ),
+    stdio: options.quiet ? ['inherit', process.stderr, 'inherit'] : 'inherit',
+  })
+  const remove = (): void => rmSync(dir, { recursive: true, force: true })
+  if (child.error !== undefined) {
+    remove()
+    throw new Error(`cbd: could not run ${options.exec[0]}: ${child.error.message}`)
   }
+  return {
+    status: child.status ?? EXIT.error,
+    remove,
+    outcomes() {
+      const ran: Array<{ file: string | null; title: string; status: string }> = []
+      for (const name of readdirSync(dir).filter((entry) => entry.endsWith('.ndjson'))) {
+        const path = join(dir, name)
+        const records = parseShard(readFileSync(path, 'utf8'), path, { allowIncomplete: true })
+        // No verdict from a run whose outcomes cannot be known.
+        if (!records.some((record) => record.type === 'end')) {
+          throw new Error('cbd: a recording was cut short; nothing was verified')
+        }
+        for (const record of records) {
+          if (record.type === 'test' && record.status !== 'skipped') ran.push(record)
+        }
+      }
+      if (ran.length === 0) {
+        throw new Error('cbd: the command recorded no tests; nothing was verified')
+      }
+      return ran
+    },
+  }
+}
 
-  // No verdict from a run whose outcomes cannot be known.
-  if (ran.length === 0) throw new Error('cbd: the command recorded no tests; nothing was verified')
-  if (cutShort) throw new Error('cbd: a recording was cut short; nothing was verified')
+function judge(
+  options: VerifyOptions,
+  chosen: SelectResult,
+  suite: Suite,
+): { result: VerifyResult; lines: string[] } {
+  const { selection, selected } = chosen
+  const ran = suite.outcomes()
   const failed = ran
     .filter((test) => test.status === 'failed')
     .map(({ file, title }) => ({ file, title }))
-  if (status !== EXIT.ok && failed.length === 0) {
+  if (suite.status !== EXIT.ok && failed.length === 0) {
     throw new Error(
-      `cbd: the command exited ${String(status)} with no recorded test failure; nothing was verified`,
+      `cbd: the command exited ${String(suite.status)} with no recorded test failure; ` +
+        'nothing was verified',
     )
   }
 
@@ -130,7 +146,42 @@ export function verify(options: VerifyOptions): {
       : `${String(selected.length)} selected, ${String(ran.length)} ran, ` +
         `${String(failed.length)} failed, ${String(missed.length)} missed`,
   ]
-  return { code: missed.length === 0 ? EXIT.ok : EXIT.error, result, lines }
+  return { result, lines }
+}
+
+export function verify(
+  options: VerifyOptions,
+  err: (line: string) => void,
+): { code: number; result: VerifyResult | { error: string }; lines: string[] } {
+  const unverified = (error: unknown, code: number) => {
+    const { message } = error as Error
+    err(message)
+    return { code, result: { error: message }, lines: [] }
+  }
+  // Before the run: the suite may write files, and the question is about the change.
+  let chosen: SelectResult | undefined
+  let refused: unknown
+  try {
+    chosen = createCbd(options.config).select(
+      options.since === undefined ? {} : { since: options.since },
+    )
+  } catch (error) {
+    if (!options.shadow) throw error
+    refused = error
+  }
+  const suite = runSuite(options)
+  try {
+    if (chosen === undefined) return unverified(refused, suite.status)
+    const { result, lines } = judge(options, chosen, suite)
+    logVerification(options.config, options.root, result, err)
+    const verdict = result.missed.length === 0 ? EXIT.ok : EXIT.error
+    return { code: options.shadow ? suite.status : verdict, result, lines }
+  } catch (error) {
+    if (!options.shadow) throw error
+    return unverified(error, suite.status)
+  } finally {
+    suite.remove()
+  }
 }
 
 interface Side {

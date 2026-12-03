@@ -49,6 +49,8 @@ export interface ParsedArgs {
   worktree: boolean
   /** Only when `--strict` or `--no-strict` was given; otherwise the config's `strict` decides. */
   strict?: boolean
+  /** `verify`: exit with the command's status, not the verdict. */
+  shadow: boolean
   /** `stats`: summarise the logged selections instead of the map. */
   selections: boolean
   /** `collect`: resolve a selection before running. Default true. */
@@ -156,6 +158,7 @@ const BOOLEAN_FLAGS = new Set([
   'strict',
   'select',
   'selections',
+  'shadow',
   'build',
   'incremental',
   'full',
@@ -178,7 +181,7 @@ const ALLOWED: Record<Command, readonly string[]> = {
   begin: ['select'],
   run: ['label'],
   finish: ['build'],
-  verify: ['since'],
+  verify: ['since', 'shadow'],
   doctor: ['commit'],
   gc: ['keep'],
   help: [],
@@ -586,6 +589,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     // Both default on: an automatic run selects, and a collecting run builds.
     select: flags.get('select') !== false,
     selections: flags.get('selections') === true,
+    shadow: flags.get('shadow') === true,
     build: flags.get('build') !== false,
     incremental: flags.get('incremental') === true,
     full: flags.get('full') === true,

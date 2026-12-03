@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **Shadow mode.** `cbd verify --shadow` runs the whole suite as the real test step and keeps its
+  exit status; `cbd stats --selections` reports the misses `verify` has seen over time.
+
 - **`cbd stats --selections`** counts the selections that answered `all`, by cause and file. Each
   `select`, `collect` and `begin` is logged to `.cbd/selections.ndjson`.
 

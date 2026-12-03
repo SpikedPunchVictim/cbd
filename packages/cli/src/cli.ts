@@ -93,7 +93,7 @@ Usage:
   cbd begin   [--no-select] [--root <dir>] [--format json]
   cbd run     [--label <name>] -- <test command>
   cbd finish  [--no-build] [--root <dir>] [--format json]
-  cbd verify  [--since <ref>] [--root <dir>] [--format json] -- <full test command>
+  cbd verify  [--shadow] [--since <ref>] [--root <dir>] [--format json] -- <full test command>
   cbd doctor  [--commit <sha>] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
 
@@ -124,7 +124,8 @@ builds nothing when a command failed or recorded nothing, HEAD moved, or the
 tree is dirty, and lists the selected tests that did not run.
 
 verify runs the whole suite and lists the failing tests the selection would have
-skipped; it exits 1 if there is one. select --commit <a> --against <b> shows what
+skipped; it exits 1 if there is one. With --shadow it exits with the command's own
+status instead, so it can stand in for the test step while you measure. select --commit <a> --against <b> shows what
 each of two maps chooses for the changes since <a> (or --since).
 
 doctor lists what stands between the map and a narrow answer one can trust.
@@ -629,15 +630,19 @@ function runGc(config: CbdConfig, parsed: ParsedArgs, io: Io): number {
 }
 
 function runVerify(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
-  const { code, result, lines } = verify({
-    config,
-    root: parsed.root,
-    cwd: options.cwd,
-    exec: parsed.exec,
-    ...(parsed.since === undefined ? {} : { since: parsed.since }),
-    // With --format json the report is the only thing on stdout.
-    quiet: parsed.format === 'json',
-  })
+  const { code, result, lines } = verify(
+    {
+      config,
+      root: parsed.root,
+      cwd: options.cwd,
+      exec: parsed.exec,
+      ...(parsed.since === undefined ? {} : { since: parsed.since }),
+      // With --format json the report is the only thing on stdout.
+      quiet: parsed.format === 'json',
+      shadow: parsed.shadow,
+    },
+    options.err,
+  )
   output(parsed, result, lines, options)
   return code
 }

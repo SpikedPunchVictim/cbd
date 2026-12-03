@@ -49,7 +49,32 @@ export function logSelection(
           ),
         }),
   }
-  const path = logPath(config, root)
+  append(logPath(config, root), entry, err)
+}
+
+interface Verdict {
+  mode: 'subset' | 'all'
+  missed: unknown[]
+}
+
+const verifiedPath = (config: CbdConfig, root: string): string =>
+  join(root, config.stateDir ?? '.cbd', 'verifications.ndjson')
+
+export function logVerification(
+  config: CbdConfig,
+  root: string,
+  result: Verdict & { selected: number; ran: number },
+  err: (line: string) => void,
+): void {
+  const { mode, selected, ran, missed } = result
+  append(
+    verifiedPath(config, root),
+    { at: new Date().toISOString(), mode, selected, ran, missed },
+    err,
+  )
+}
+
+function append(path: string, entry: object, err: (line: string) => void): void {
   try {
     if (existsSync(path) && statSync(path).size > MAX_BYTES) {
       const lines = readFileSync(path, 'utf8').split('\n')
@@ -58,13 +83,25 @@ export function logSelection(
     appendFileSync(path, `${JSON.stringify(entry)}\n`)
   } catch (error) {
     // The answer stands without its history.
-    err(`cbd: warning: could not log the selection to ${path}: ${(error as Error).message}`)
+    err(`cbd: warning: could not log to ${path}: ${(error as Error).message}`)
   }
+}
+
+function entriesOf<T>(path: string): T[] {
+  return (existsSync(path) ? readFileSync(path, 'utf8').split('\n') : []).flatMap((line): T[] => {
+    try {
+      return [JSON.parse(line) as T]
+    } catch {
+      return [] // Blank, or a line two processes wrote across each other.
+    }
+  })
 }
 
 export interface SelectionHistory {
   selections: number
   all: number
+  /** What `cbd verify` found. `subsets` are the runs that could have missed. */
+  verified: { runs: number; subsets: number; withMiss: number; missed: number }
   /** Widest first. `selections` counts those this cause appeared in. */
   causes: Array<{ why: string; selections: number; files: string[] }>
 }
@@ -73,16 +110,8 @@ export function selectionHistory(
   config: CbdConfig,
   root: string,
 ): { result: SelectionHistory; lines: string[] } {
-  const path = logPath(config, root)
-  const entries = (existsSync(path) ? readFileSync(path, 'utf8').split('\n') : []).flatMap(
-    (line): Entry[] => {
-      try {
-        return [JSON.parse(line) as Entry]
-      } catch {
-        return [] // Blank, or a line two processes wrote across each other.
-      }
-    },
-  )
+  const entries = entriesOf<Entry>(logPath(config, root))
+  const verdicts = entriesOf<Verdict>(verifiedPath(config, root))
   const causes = new Map<string, { selections: number; files: Map<string, number> }>()
   for (const entry of entries) {
     for (const why of new Set(entry.why?.map((cause) => cause.why))) {
@@ -98,6 +127,12 @@ export function selectionHistory(
   const result: SelectionHistory = {
     selections: entries.length,
     all: entries.filter((entry) => entry.mode === 'all').length,
+    verified: {
+      runs: verdicts.length,
+      subsets: verdicts.filter((verdict) => verdict.mode === 'subset').length,
+      withMiss: verdicts.filter((verdict) => verdict.missed.length > 0).length,
+      missed: verdicts.reduce((sum, verdict) => sum + verdict.missed.length, 0),
+    },
     causes: [...causes]
       .map(([why, found]) => ({
         why,
@@ -113,6 +148,13 @@ export function selectionHistory(
         `  ${cause.why}: ${String(cause.selections)}` +
         (cause.files.length === 0 ? '' : ` (${cause.files.join(', ')})`),
     ),
+    ...(verdicts.length === 0
+      ? []
+      : [
+          `verified ${plural(result.verified.runs, 'run')} (${String(result.verified.subsets)} ` +
+            `with a subset): ${String(result.verified.withMiss)} with a miss, ` +
+            `${plural(result.verified.missed, 'missed test')}`,
+        ]),
   ]
   return { result, lines }
 }

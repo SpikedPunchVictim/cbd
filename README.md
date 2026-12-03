@@ -362,7 +362,7 @@ cbd stats --selections                     why recent selections answered all
 cbd stats   [--commit <sha>] [--format json]
 cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental] -- <test command>
 cbd begin / run / finish                  one session over several test commands
-cbd verify  [--since <ref>] -- <full test command>
+cbd verify  [--shadow] [--since <ref>] -- <full test command>
 cbd select  --commit <a> --against <b>     what two maps choose for one change
 cbd doctor                                 why a map should not be trusted
 cbd gc      [--keep <n>]

@@ -21,7 +21,7 @@ cbd collect [--no-select] [--no-build] [--shard <path>] -- <test command>
 cbd begin   [--no-select] [--root <dir>] [--format json]
 cbd run     [--label <name>] -- <test command>
 cbd finish  [--no-build] [--root <dir>] [--format json]
-cbd verify  [--since <ref>] [--format json] -- <full test command>
+cbd verify  [--shadow] [--since <ref>] [--format json] -- <full test command>
 cbd doctor  [--commit <sha>] [--format json]
 cbd gc      [--keep <n>] [--root <dir>] [--format json]
 ```
@@ -180,6 +180,11 @@ Exit `0` means no failing test was left out; `1` means one was, or that nothing 
 test recorded, a recording cut short, or a failing command with no recorded test failure). A test
 that fails whatever the change is reported too. It builds no map. With `--format json` the command's
 stdout goes to stderr, and the report is `{ mode, selected, ran, failed, missed }`.
+
+**Shadow mode.** `cbd verify --shadow` can stand in for the test step while you decide whether to
+trust selection: it exits with the command's own status whatever the verdict, and still runs the
+suite when nothing can be verified (no map yet, say). Every verdict is logged, and
+`cbd stats --selections` reports how many runs had a miss.
 
 ### Comparing two maps
 

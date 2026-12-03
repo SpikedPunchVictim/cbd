@@ -962,6 +962,21 @@ test.group('cbd verify and select --against', () => {
       // A record that names no file is matched by title.
       assert.equal(hit.code, EXIT.ok, hit.out.join('\n') + hit.err.join('\n'))
 
+      // Shadow mode keeps the command's own status, and the history keeps the miss.
+      write('never recorded')
+      assert.equal(invoke(root, 'verify', '--shadow', '--', node, suite).code, 1)
+      writeFileSync(suite, 'process.exitCode = 7\n')
+      const quiet = invoke(root, 'verify', '--shadow', '--', node, suite)
+      assert.equal(quiet.code, 7)
+      assert.match(quiet.err.join('\n'), /nothing was verified/)
+      const history = JSON.parse(invoke(root, 'stats', '--selections', '--format', 'json').out.join('\n')) as {
+        verified: { runs: number; withMiss: number; missed: number }
+      }
+      assert.deepEqual(
+        [history.verified.runs, history.verified.withMiss, history.verified.missed],
+        [3, 2, 2],
+      )
+
       writeFileSync(suite, 'process.exitCode = 1\n')
       const silent = invoke(root, 'verify', '--', node, suite)
       assert.equal(silent.code, EXIT.error)
@@ -1039,6 +1054,7 @@ test.group('cbd stats --selections', () => {
       assert.deepEqual(JSON.parse(answer.out.join('\n')), {
         selections: 2,
         all: 1,
+        verified: { runs: 0, subsets: 0, withMiss: 0, missed: 0 },
         causes: [{ why: 'unknown-file', selections: 1, files: [join('src', 'new.ts')] }],
       })
     } finally {
