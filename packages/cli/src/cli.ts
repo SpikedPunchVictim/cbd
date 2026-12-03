@@ -44,6 +44,7 @@ import { collect } from './collect.js'
 import { EXIT } from './exit.js'
 import { findFlaky, type FlakyResult } from './flaky.js'
 import { DEFAULT_KEEP, gc, type GcResult } from './gc.js'
+import { begin, finish, runInSession } from './session.js'
 import { versions } from './version.js'
 import {
   batchLines,
@@ -87,6 +88,9 @@ Usage:
   cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
               [--target <host:port|ws://url> [--allow-remote]] [--require-service]
               -- <test command>
+  cbd begin   [--no-select] [--root <dir>] [--format json]
+  cbd run     [--label <name>] -- <test command>
+  cbd finish  [--no-build] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
 
 select exits 0 when it selected a subset and 3 when the answer is "run all",
@@ -108,6 +112,12 @@ directory. The target is loopback unless --allow-remote says otherwise; the
 collector lock is checked before anything runs.
 --require-service (config "requireService") fails the run and builds nothing when
 no service shard was written: the service never attached.
+
+begin, run and finish are collect in three steps, for a suite that is several
+commands. begin selects and remembers HEAD; each run records one command under
+that selection, in parallel if wanted; finish builds one map from them. It
+builds nothing when a command failed or recorded nothing, HEAD moved, or the
+tree is dirty, and lists the selected tests that did not run.
 
 gc keeps the newest --keep runs of each kind (default 10) under the state
 directory and removes the rest. It always keeps the map select would use here and
@@ -581,6 +591,29 @@ function runGc(config: CbdConfig, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
+function runSession(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
+  // With --format json the report is the only thing on stdout.
+  const quiet = parsed.format === 'json'
+  const session = {
+    config,
+    root: parsed.root,
+    out: quiet ? options.err : options.out,
+    err: options.err,
+  }
+  if (parsed.command === 'run') {
+    return runInSession({
+      ...session,
+      cwd: options.cwd,
+      exec: parsed.exec,
+      ...(parsed.label === undefined ? {} : { label: parsed.label }),
+    })
+  }
+  if (parsed.command === 'begin') return begin({ ...session, select: parsed.select })
+  const { code, result, lines } = finish({ ...session, build: parsed.build })
+  output(parsed, result, lines, options)
+  return code
+}
+
 function runCollect(
   cbd: Cbd,
   config: CbdConfig,
@@ -648,6 +681,10 @@ export function run(argv: string[], options: RunOptions): number {
         return runFlaky(config, parsed, options)
       case 'collect':
         return runCollect(cbd, config, parsed, options)
+      case 'begin':
+      case 'run':
+      case 'finish':
+        return runSession(config, parsed, options)
       case 'gc':
         return runGc(config, parsed, options)
     }

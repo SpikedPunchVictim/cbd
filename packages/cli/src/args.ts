@@ -23,6 +23,9 @@ export type Command =
   | 'stats'
   | 'flaky'
   | 'collect'
+  | 'begin'
+  | 'run'
+  | 'finish'
   | 'gc'
   | 'version'
   | 'help'
@@ -61,6 +64,8 @@ export interface ParsedArgs {
   incremental: boolean
   /** `build`: use these shards alone, even if the run looks incomplete. */
   full: boolean
+  /** `run`: names the command, so a rerun of it replaces the earlier one. */
+  label?: string
   /** The map commit to carry from; defaults to the nearest map. */
   base?: string
   /** `reaches`: disambiguates a bare test title that occurs in more than one file. */
@@ -99,6 +104,9 @@ const COMMANDS = new Set<string>([
   'stats',
   'flaky',
   'collect',
+  'begin',
+  'run',
+  'finish',
   'gc',
   'help',
 ])
@@ -121,6 +129,7 @@ const VALUE_FLAGS = new Set([
   'base',
   'order',
   'target',
+  'label',
 ])
 
 /** Flags that may be given more than once; each value is kept. */
@@ -152,6 +161,9 @@ const ALLOWED: Record<Command, readonly string[]> = {
   stats: ['commit'],
   flaky: [],
   collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service'],
+  begin: ['select'],
+  run: ['label'],
+  finish: ['build'],
   gc: ['keep'],
   help: [],
 }
@@ -329,8 +341,10 @@ function commandOf(flags: Map<string, FlagValue>, positional: string[]): Command
 
 function checkAllowed(command: Command, flags: Map<string, FlagValue>): void {
   for (const name of flags.keys()) {
-    if (name === 'format' && command === 'collect') {
-      throw new UsageError('"cbd collect" does not take --format: the test command shares stdout')
+    if (name === 'format' && (command === 'collect' || command === 'run')) {
+      throw new UsageError(
+        `"cbd ${command}" does not take --format: the test command shares stdout`,
+      )
     }
     if (GLOBAL.has(name)) continue
     if (!ALLOWED[command].includes(name)) {
@@ -350,6 +364,13 @@ function checkPositional(
   if (command === 'version') {
     if (positional.length > 0 || exec.length > 0) {
       throw new UsageError('--version takes no arguments')
+    }
+    return
+  }
+  if (command === 'run') {
+    if (exec.length === 0) throw new UsageError('run needs "-- <test command>"')
+    if (positional.length > 0) {
+      throw new UsageError(`unexpected argument "${positional[0]}" (put the command after "--")`)
     }
     return
   }
@@ -481,6 +502,11 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   const keep = positiveIntOf(flags, 'keep')
   const patch = stringOf(flags, 'patch')
   const change = stringOf(flags, 'change')
+  const label = stringOf(flags, 'label')
+  // It becomes part of a shard's file name.
+  if (label !== undefined && !/^[\w-]+$/.test(label)) {
+    throw new UsageError('--label takes letters, digits, "_" and "-"')
+  }
   const order = stringOf(flags, 'order')
   if (order !== undefined && order !== 'impact') {
     throw new UsageError('--order accepts only "impact"')
@@ -512,6 +538,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(patch === undefined ? {} : { patch: resolve(cwd, patch) }),
     ...(change === undefined ? {} : { change }),
     ...(order === undefined ? {} : { order }),
+    ...(label === undefined ? {} : { label }),
     ...(batch === undefined ? {} : { batch: resolve(cwd, batch) }),
     ...(emitSelection === undefined ? {} : { emitSelection: resolve(cwd, emitSelection) }),
     ...(emitSelectionDir === undefined ? {} : { emitSelectionDir: resolve(cwd, emitSelectionDir) }),

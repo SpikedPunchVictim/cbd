@@ -18,6 +18,9 @@ cbd explain <file>[:<line>] [--root <dir>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
 cbd stats   [--commit <sha>] [--root <dir>] [--format json]
 cbd collect [--no-select] [--no-build] [--shard <path>] -- <test command>
+cbd begin   [--no-select] [--root <dir>] [--format json]
+cbd run     [--label <name>] -- <test command>
+cbd finish  [--no-build] [--root <dir>] [--format json]
 cbd gc      [--keep <n>] [--root <dir>] [--format json]
 ```
 
@@ -116,6 +119,24 @@ the same object.
 Merges shards into a map. By default it takes the shards under `.cbd/shards` whose header names the
 target commit, so a stale shard from an earlier run does not leak into a new map. `--partial` accepts a
 shard with no footer (an interrupted run) when that is deliberate.
+
+### `cbd begin`, `cbd run`, `cbd finish`
+
+`collect` in three steps, for a suite that is more than one test command:
+
+```
+cbd begin                                  # select, and remember HEAD and the base map
+cbd run --label unit -- npm run test:unit  # one per command; they may run in parallel
+cbd run --label api  -- npm run test:api
+cbd finish                                 # one map from all of them
+```
+
+Each `run` gets its own shard and the same selection, and exits with the command's status; when
+nothing was selected it does not start the command. `finish` builds nothing, and exits non-zero, if a
+command failed or recorded no shard, if HEAD moved, or if the tree has uncommitted changes; rerun a
+failed command under the same `--label` and finish again. It lists the tests that failed and the
+selected tests no command ran (`--format json` for a script). `--no-build` reports only, and
+`begin --no-select` records a full suite. There is one session per checkout: `begin` replaces it.
 
 ### `cbd gc`
 

@@ -5,6 +5,10 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`cbd begin`, `cbd run`, `cbd finish`.** One selection over several test commands, run in
+  parallel if wanted, and one map from them. `finish` refuses a failed or silent command, a moved
+  HEAD and a dirty tree, and lists the selected tests that did not run and the tests that failed.
+
 - **`cbd gc` keeps what other branches and worktrees need.** It kept only the map of the current
   checkout, so pruning on `main` could remove the only map in a long-lived branch's history.
 

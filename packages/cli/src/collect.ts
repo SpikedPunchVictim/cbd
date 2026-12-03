@@ -94,6 +94,9 @@ export function collectShardName(now = new Date(), pid = process.pid): string {
 interface SelectionPlan {
   /** Set only for a subset; `undefined` means run everything. */
   titles?: string[]
+  /** The tests and whole files behind `titles`. */
+  selected?: Array<{ file: string | null; title: string }>
+  files?: string[]
   /** The map commit the selection read; a narrowed run carries the rest from it. */
   base?: string
   changed: number
@@ -137,7 +140,10 @@ function checkInspectTarget(target: string, allowRemote: boolean): void {
   assertInspectorUnheld(parsed)
 }
 
-function planSelection(options: CollectOptions, selectionPath: string): SelectionPlan {
+export function planSelection(
+  options: Pick<CollectOptions, 'cbd' | 'config' | 'root' | 'out' | 'err'>,
+  selectionPath: string,
+): SelectionPlan {
   const stateDir = options.config.stateDir ?? '.cbd'
 
   const base = nearestMapCommit(options.root, stateDir, options.config.mapsDir)
@@ -163,12 +169,18 @@ function planSelection(options: CollectOptions, selectionPath: string): Selectio
     writeSelection(selectionPath, result.selected, result.selection.files)
     options.out(`selected ${plural(titles.length, 'test')} for ${files}`)
   }
-  return { titles, base, changed: result.changes.length }
+  return {
+    titles,
+    selected: result.selected,
+    files: result.selection.files ?? [],
+    base,
+    changed: result.changes.length,
+  }
 }
 
 
-function childEnv(
-  options: CollectOptions,
+export function childEnv(
+  options: Pick<CollectOptions, 'config' | 'commit' | 'target' | 'allowRemote'>,
   shard: string,
   selectionPath: string,
   titles: string[] | undefined,

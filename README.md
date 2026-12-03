@@ -359,6 +359,7 @@ cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
 cbd reaches --batch <rows.json> [--format json]
 cbd stats   [--commit <sha>] [--format json]
 cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental] -- <test command>
+cbd begin / run / finish                  one session over several test commands
 cbd gc      [--keep <n>]
 ```
 

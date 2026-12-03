@@ -1199,6 +1199,7 @@ cbd reaches <test-title> <file>[:<line>] [--file <test-file>]
 cbd stats [--commit <sha>]
 cbd verify --since <ref> -- <full test command>
       run the full suite, then report every failing test the selection would have skipped (a miss)
+cbd begin / run / finish            one selection and one map over several commands
 cbd gc [--keep <n>]                 prune old shards and maps
 cbd mcp                             start the MCP server (stdio)
 ```

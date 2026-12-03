@@ -812,3 +812,114 @@ test('elsewhere the test command is started directly, as typed', () => {
     shell: false,
   })
 })
+
+test.group('cbd begin, run, finish', () => {
+  const node = process.execPath
+
+  test('two commands under one selection make one map', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const commit = repo.commit('swap')
+      const log = join(root, '.cbd', 'log.ndjson')
+
+      const begun = invoke(root, 'begin')
+      assert.equal(begun.code, EXIT.ok, begun.err.join('\n'))
+      assert.match(begun.out.join('\n'), /^session \S+$/m)
+      for (const label of ['one', 'two']) {
+        const ran = invoke(root, 'run', '--label', label, '--', node, runner, log, a, spec)
+        assert.equal(ran.code, EXIT.ok, ran.err.join('\n'))
+        assert.match(logOf(log).selectionContent!, /adds/)
+        rmSync(log)
+      }
+      const done = invoke(root, 'finish', '--format', 'json')
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+      const report = JSON.parse(done.out.join('\n')) as {
+        notRun: unknown[]
+        built: { commit: string; tests: number; shards: string[] }
+      }
+      assert.deepEqual(report.notRun, [])
+      assert.deepEqual([report.built.commit, report.built.tests], [commit, 2])
+      for (const label of ['one', 'two']) {
+        assert.ok(report.built.shards.some((shard) => shard.includes(`${label}-`)), label)
+      }
+      assert.equal(existsSync(join(root, '.cbd', 'session')), false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a failed command builds nothing until its label is rerun and passes', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      const log = join(root, '.cbd', 'log.ndjson')
+      assert.equal(invoke(root, 'begin').code, EXIT.ok)
+      assert.equal(invoke(root, 'run', '--label', 'unit', '--', node, runner, log, a, spec, '1').code, 1)
+      const refused = invoke(root, 'finish')
+      assert.equal(refused.code, EXIT.error)
+      assert.match(refused.out.join('\n'), /failed command: unit exited 1/)
+      assert.equal(existsSync(mapDir(root)), false)
+
+      assert.equal(invoke(root, 'run', '--label', 'unit', '--', node, runner, log, a, spec).code, EXIT.ok)
+      const done = invoke(root, 'finish')
+      assert.equal(done.code, EXIT.ok, done.out.join('\n') + done.err.join('\n'))
+      assert.equal(existsSync(join(mapDir(root), repo.head())), true)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('finish refuses a moved HEAD and a dirty tree, and run without begin is refused', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      const log = join(root, '.cbd', 'log.ndjson')
+      const run = (): number => invoke(root, 'run', '--', node, runner, log, a, spec).code
+      assert.equal(run(), EXIT.error)
+
+      assert.equal(invoke(root, 'begin').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      assert.equal(run(), EXIT.ok)
+      const dirty = invoke(root, 'finish')
+      assert.equal(dirty.code, EXIT.error)
+      assert.match(dirty.err.join('\n'), /uncommitted changes: src[\\/]a\.ts/)
+
+      repo.commit('moved')
+      const moved = invoke(root, 'finish')
+      assert.equal(moved.code, EXIT.error)
+      assert.match(moved.err.join('\n'), /HEAD moved/)
+      assert.equal(existsSync(mapDir(root)), false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('finish names the selected tests no command ran', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      repo.commit('swap')
+      assert.equal(invoke(root, 'begin').code, EXIT.ok)
+      // A command that records a shard with no tests in it.
+      const empty = join(root, '.cbd', 'empty.mjs')
+      writeFileSync(
+        empty,
+        "import { writeFileSync } from 'node:fs'\n" +
+          "const records = [{ type: 'shard', version: 2, commit: process.env.CBD_COMMIT, pid: 1, startedAt: 'T0' }, " +
+          "{ type: 'end', tests: 0, finishedAt: 'T1' }]\n" +
+          "writeFileSync(process.env.CBD_SHARD, records.map((r) => JSON.stringify(r)).join('\\n') + '\\n')\n",
+      )
+      assert.equal(invoke(root, 'run', '--', node, empty).code, EXIT.ok)
+      const done = invoke(root, 'finish', '--no-build')
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+      assert.deepEqual(
+        done.out.filter((line) => line.startsWith('selected and not run:')).length,
+        2,
+      )
+      assert.ok(a && spec && runner)
+    } finally {
+      cleanup()
+    }
+  })
+})
