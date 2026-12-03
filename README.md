@@ -141,7 +141,9 @@ Every adapter follows the same pattern:
    one. Later runs narrow to the tests the working-tree change reaches, record them, and update the
    map incrementally, so the tests that were skipped stay in it. A run whose test command fails
    builds no map and leaves the existing one as it was. Use `--no-select` to record the full suite
-   on purpose, for example on `main` in CI.
+   on purpose, for example on `main` in CI. A spec the earlier map knows that records nothing keeps
+   its tests; `cbd build --full` starts clean.
+   Several runner processes may share one `CBD_SHARD`: each writes its own file beside it.
 3. Ask `cbd select` what a change would run, without running anything.
 
 The runners are listed most widely used first. Each adapter's README covers manual recording,

@@ -44,7 +44,7 @@
  * `summarizeShard` expands the record back into ordinary test entries, so the map
  * and everything that reads it are unchanged. Version 2 shards are still read.
  */
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DriftStats } from './types.js'
 import type { RelocationRule } from './relocate.js'
@@ -450,18 +450,72 @@ export function writeCutOffShard(path: string, commit: string, tests: ShardTest[
   for (const record of [header, ...tests, footer]) sink.append(JSON.stringify(record))
 }
 
+/** The commit a shard's first line names, or `undefined` when it is not a shard header. */
+function commitOf(line: string): string | undefined {
+  try {
+    const header = JSON.parse(line) as Partial<ShardHeader>
+    return header.type === 'shard' ? header.commit : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether `path` already holds a recording of `commit`. */
+function holds(path: string, commit: string | undefined): boolean {
+  if (commit === undefined) return false
+  const text = readFileSync(path, 'utf8')
+  return commitOf(text.slice(0, text.indexOf('\n') + 1)) === commit
+}
+
+/**
+ * Writes `content`, a new recording, to `path` or to a name beside it, and answers
+ * which. Two runner processes handed one `CBD_SHARD` (`mocha a && mocha b`, two
+ * Vitest projects) must both reach the build: the one that wrote over the other's
+ * recording would have its tests alone in the map.
+ */
+function claim(path: string, content: string): string {
+  mkdirSync(dirname(path), { recursive: true })
+  const commit = commitOf(content.slice(0, content.indexOf('\n')))
+  // The sibling keeps the stem a collector matches on and the suffix a service shard is known by.
+  const suffix = /(\.service)?\.ndjson$/.exec(path)?.[0] ?? ''
+  const stem = path.slice(0, path.length - suffix.length)
+  for (let attempt = 0; ; attempt += 1) {
+    const tag = attempt === 0 ? '' : `.${String(process.pid)}${attempt === 1 ? '' : `-${String(attempt)}`}`
+    const candidate = `${stem}${tag}${suffix || (attempt === 0 ? '' : '.ndjson')}`
+    try {
+      writeFileSync(candidate, content, { flag: 'wx' })
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    if (!holds(candidate, commit)) {
+      writeFileSync(candidate, content)
+      return candidate
+    }
+  }
+}
+
 export class FileSink implements ShardSink {
   #path: string
+  /** The file this sink's recording went to, once it has one. */
+  #own: string | undefined
+  #starting = false
   constructor(path: string) {
     this.#path = path
   }
   append(line: string): void {
-    appendFileSync(this.#path, `${line}\n`)
+    if (this.#starting) {
+      this.#starting = false
+      this.#own = claim(this.#path, `${line}\n`)
+    } else appendFileSync(this.#own ?? this.#path, `${line}\n`)
   }
   reset(): void {
     // `CBD_SHARD` may name a folder nothing has made yet.
     mkdirSync(dirname(this.#path), { recursive: true })
-    writeFileSync(this.#path, '')
+    if (this.#own !== undefined) return writeFileSync(this.#own, '')
+    // The first line, a shard header, decides which file; until then nothing is emptied.
+    appendFileSync(this.#path, '')
+    this.#starting = true
   }
 }
 
@@ -469,8 +523,8 @@ export class FileSink implements ShardSink {
  * Lines held in memory until `open` gives them a file, which is how a recording can start before it is known to be the one that owns its shard.
  *
  * `reset` before `open` only forgets what was held, so the recorder's `runStart`
- * cannot create the shard in a process that never adopts. `open` truncates the file,
- * which is what `reset` does for an eager sink, then writes what was held.
+ * cannot create the shard in a process that never adopts. `open` takes a file as
+ * an eager sink's first line does, and writes what was held.
  */
 export class DeferredSink implements ShardSink {
   #path: string | undefined
@@ -484,9 +538,7 @@ export class DeferredSink implements ShardSink {
     else writeFileSync(this.#path, '')
   }
   open(path: string): void {
-    this.#path = path
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, this.#held.map((line) => `${line}\n`).join(''))
+    this.#path = claim(path, this.#held.map((line) => `${line}\n`).join(''))
     this.#held = []
   }
 }

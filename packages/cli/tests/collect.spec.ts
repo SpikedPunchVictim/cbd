@@ -925,6 +925,39 @@ test.group('cbd begin, run, finish', () => {
   })
 })
 
+test.group('--no-select over a command that leaves a suite out', () => {
+  const node = process.execPath
+  const kept = (root: string, head: string): number =>
+    (JSON.parse(readFileSync(join(mapDir(root), head, 'map.json'), 'utf8')) as { tests: unknown[] }).tests.length
+
+  test('neither finish nor collect replaces the map with the narrower run', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      const empty = join(root, '.cbd', 'empty.mjs')
+      writeFileSync(
+        empty,
+        "import { writeFileSync } from 'node:fs'\n" +
+          "const records = [{ type: 'shard', version: 2, commit: process.env.CBD_COMMIT, pid: 1, startedAt: 'T0' }, " +
+          "{ type: 'end', tests: 0, finishedAt: 'T1' }]\n" +
+          "writeFileSync(process.env.CBD_SHARD, records.map((r) => JSON.stringify(r)).join('\\n') + '\\n')\n",
+      )
+
+      assert.equal(invoke(root, 'begin', '--no-select').code, EXIT.ok)
+      assert.equal(invoke(root, 'run', '--', node, empty).code, EXIT.ok)
+      const done = invoke(root, 'finish')
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+      assert.equal(kept(root, repo.head()), 2)
+
+      const collected = invoke(root, 'collect', '--no-select', '--', node, empty)
+      assert.equal(collected.code, EXIT.ok, collected.err.join('\n'))
+      assert.equal(kept(root, repo.head()), 2)
+    } finally {
+      cleanup()
+    }
+  })
+})
+
 test.group('cbd verify and select --against', () => {
   const node = process.execPath
 

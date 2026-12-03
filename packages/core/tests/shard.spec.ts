@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
@@ -243,6 +243,54 @@ test('DeferredSink.open writes what was held, then appends directly', () => {
     sink.open(path)
     sink.append('second')
     assert.equal(readFileSync(path, 'utf8'), 'first\nsecond\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a second recording of a commit is written beside the first, not over it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-sink-'))
+  const header = (commit: string, pid: number): string =>
+    JSON.stringify({ type: 'shard', version: 3, commit, pid })
+  const record = (name: string, commit: string, pid: number): void => {
+    const sink = new FileSink(join(dir, name))
+    sink.reset()
+    sink.append(header(commit, pid))
+  }
+  const opened = (name: string, commit: string, pid: number): void => {
+    const sink = new DeferredSink()
+    sink.append(header(commit, pid))
+    sink.open(join(dir, name))
+  }
+  try {
+    record('run.ndjson', 'aaa', 1)
+    record('run.ndjson', 'aaa', 2)
+    opened('run.ndjson', 'aaa', 3)
+    record('run.service.ndjson', 'aaa', 4)
+    record('run.service.ndjson', 'aaa', 5)
+    const pid = String(process.pid)
+    assert.deepEqual(readdirSync(dir).sort(), [
+      `run.${pid}-2.ndjson`,
+      `run.${pid}.ndjson`,
+      `run.${pid}.service.ndjson`,
+      'run.ndjson',
+      'run.service.ndjson',
+    ])
+    assert.equal(readFileSync(join(dir, 'run.ndjson'), 'utf8'), `${header('aaa', 1)}\n`)
+
+    // Another commit's recording is no use to a build of this one.
+    record('run.ndjson', 'bbb', 6)
+    assert.equal(readFileSync(join(dir, 'run.ndjson'), 'utf8'), `${header('bbb', 6)}\n`)
+
+    // The same sink starting again replaces only what it wrote.
+    const again = new FileSink(join(dir, 'run.ndjson'))
+    again.reset()
+    again.append(header('bbb', 7))
+    again.reset()
+    again.append(header('bbb', 8))
+    // The sibling left by the older commit is free to reuse.
+    assert.equal(readFileSync(join(dir, `run.${pid}.ndjson`), 'utf8'), `${header('bbb', 8)}\n`)
+    assert.equal(readFileSync(join(dir, 'run.ndjson'), 'utf8'), `${header('bbb', 6)}\n`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

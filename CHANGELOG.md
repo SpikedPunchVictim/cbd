@@ -5,6 +5,11 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- A recording never empties another process's shard of the same commit; it writes beside it. Before,
+  `mocha a && mocha b` (or two Vitest projects running one file) kept only the last one's tests.
+- `collect --no-select` and `begin --no-select` no longer discard the earlier map: a command that
+  leaves a spec out carries its tests, as a plain `cbd build` does.
+
 - A partial update that left out only statically skipped tests now counts as a full one for
   `maxUpdates` (japa, Jest and mocha say which are skipped).
 

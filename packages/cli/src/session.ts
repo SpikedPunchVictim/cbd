@@ -234,7 +234,6 @@ export function finish(
       commit: session.commit,
       shards,
       ...(session.selected === undefined ? {} : { incremental: true }),
-      ...(session.select ? {} : { full: true }),
       ...(session.base === undefined ? {} : { base: session.base }),
     })
     result.built = built

@@ -50,8 +50,8 @@ an error. An interrupted child leaves a shard with no footer, which is refused r
 A run that selected a subset rebuilds the map incrementally from the map the selection read, so the
 tests it skipped stay in the map (the explicit `--incremental` and `--base` still work). A run whose
 test command exits non-zero builds no map and says so, leaving any existing map as it was: the
-failed tests are not recorded as passing, and a map without them would stop selecting them. `--no-select` records the full suite
-and builds from that alone.
+failed tests are not recorded as passing, and a map without them would stop selecting them. `--no-select` runs without narrowing and
+builds as a plain `cbd build` does.
 
 A plain `cbd build` whose shards leave out a spec the nearest map knows is incremental too, so an
 unfinished run forgets nothing. `cbd build --full` builds from the shards alone.
@@ -175,7 +175,8 @@ nothing was selected it does not start the command. `finish` builds nothing, and
 command failed or recorded no shard, if HEAD moved, or if the tree has uncommitted changes; rerun a
 failed command under the same `--label` and finish again. It lists the tests that failed and the
 selected tests no command ran (`--format json` for a script). `--no-build` reports only, and
-`begin --no-select` records a full suite. There is one session per checkout: `begin` replaces it.
+`begin --no-select` runs without narrowing; if a spec the earlier map knows records nothing, its
+tests are carried over, not dropped (`cbd build --full` starts clean). There is one session per checkout: `begin` replaces it.
 
 ### `cbd verify`
 
