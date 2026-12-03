@@ -60,6 +60,7 @@ export interface CbdConfigFile {
   testFiles?: string[]
   maxAgeCommits?: number
   maxUpdates?: number
+  refresh?: number
   maxFullAgeCommits?: number
   strict?: boolean
   stateDir?: string
@@ -98,6 +99,7 @@ const KEYS = new Set([
   'testFilePolicy',
   'maxAgeCommits',
   'maxUpdates',
+  'refresh',
   'maxFullAgeCommits',
   'strict',
   'stateDir',
@@ -304,7 +306,11 @@ function checkScalars(file: Record<string, unknown>, path: string): void {
     }
   }
   // `maxUpdates: 0` would expire even a map every test just ran for.
-  for (const [key, min] of [['maxUpdates', 1], ['maxFullAgeCommits', 0]] as const) {
+  for (const [key, min] of [
+    ['maxUpdates', 1],
+    ['maxFullAgeCommits', 0],
+    ['refresh', 1],
+  ] as const) {
     const value = file[key]
     if (value === undefined) continue
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
@@ -497,6 +503,7 @@ function selectFrom(file: Record<string, unknown>, root: string, path: string): 
   if (betweenPolicy !== undefined) select.betweenPolicy = betweenPolicy
   if (file.maxAgeCommits !== undefined) select.maxAgeCommits = file.maxAgeCommits as number
   if (file.maxUpdates !== undefined) select.maxUpdates = file.maxUpdates as number
+  if (file.refresh !== undefined) select.refresh = file.refresh as number
   if (file.maxFullAgeCommits !== undefined) {
     select.maxFullAgeCommits = file.maxFullAgeCommits as number
   }

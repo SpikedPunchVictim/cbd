@@ -63,6 +63,8 @@ export type Reason =
   | { kind: 'env-changed'; keys: string[]; tests: number[] }
   | { kind: 'module-scope-unchanged'; file: string; typescript: string }
   | { kind: 'binding-read'; file: string; binding: string; typescript: string; tests: number[] }
+  /** Tests with the oldest evidence, added to keep the map fresh (`refresh`). */
+  | { kind: 'refresh'; tests: number[] }
   /** A test file whose recording was cut short: the map may lack some of it. */
   | { kind: 'unfinished'; file: string; tests: number[] }
   | { kind: 'all'; why: AllWhy; file?: string }
@@ -208,6 +210,11 @@ export interface SelectConfig {
   maxAgeCommits?: number
   /** Answer `all` once this many partial updates separate the map from a full build. */
   maxUpdates?: number
+  /**
+   * Add this many of the tests whose evidence is oldest to every selection that an
+   * in-scope change makes, so partial updates re-record the whole map over time.
+   */
+  refresh?: number
   /** Answer `all` once the last full build is more than this many commits old. */
   maxFullAgeCommits?: number
   /** Tests every matching subset must also run, for oracles that read sources as text. */
@@ -355,6 +362,7 @@ const IMPACT: Record<Reason['kind'], number> = {
   'env-changed': 6,
   'module-scope-unchanged': 7,
   unfinished: 3,
+  refresh: 8,
   'binding-read': 1,
   all: 7,
 }
@@ -1273,6 +1281,24 @@ export function select(
   if (expired.length > 0) {
     warnings.push(...expired.map((message) => ({ code: 'chain-expired' as const, message })))
     forceAll('chain-expired')
+  }
+
+  // Last, so it adds only tests nothing else chose.
+  if (inScope && !forced && config.refresh !== undefined) {
+    const oldest = map.tests
+      .flatMap((test, index) =>
+        test.recordedAt === undefined || selected.has(index)
+          ? []
+          : [{ index, at: test.recordedAt }],
+      )
+      .sort((a, b) => a.at.localeCompare(b.at) || a.index - b.index)
+      .slice(0, config.refresh)
+      .map((entry) => entry.index)
+      .sort((a, b) => a - b)
+    if (oldest.length > 0) {
+      for (const index of oldest) selected.add(index)
+      reasons.push({ kind: 'refresh', tests: oldest })
+    }
   }
 
   return {

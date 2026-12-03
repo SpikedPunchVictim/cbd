@@ -1001,8 +1001,14 @@ export function createCbd(configured: CbdConfig): Cbd {
           const removed = (test: { file: string | null; title: string }): boolean =>
             test.file !== null &&
             (!existsSync(test.file) || declared.get(test.file)?.has(test.title) === false)
+          // A `refresh` test's evidence is old, not doubtful: not running it owes nothing.
+          const optional = new Set(
+            selection.reasons.flatMap((reason) => (reason.kind === 'refresh' ? reason.tests : [])),
+          )
           const due = new Set(
-            selection.mode === 'all' ? earlier.map.tests.keys() : selection.tests,
+            selection.mode === 'all'
+              ? earlier.map.tests.keys()
+              : selection.tests.filter((index) => !optional.has(index)),
           )
           out = carryMap(
             earlier.map,

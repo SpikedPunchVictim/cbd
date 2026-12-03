@@ -122,6 +122,11 @@
       "minimum": 1,
       "description": "Run everything once this many partial map updates separate the map from a build that ran every test."
     },
+    "refresh": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Add this many of the tests with the oldest evidence to each selection, so partial updates re-record the whole map over time."
+    },
     "maxFullAgeCommits": {
       "type": "integer",
       "minimum": 0,

@@ -413,6 +413,43 @@ test.group('createCbd', () => {
     }
   })
 
+  test('refresh adds the tests recorded longest ago, and owes nothing for them', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const other = join(realpath(repo.root), 'src/b.ts')
+      repo.write('src/b.ts', 'export function sub(a, b) {\n  return a - b;\n}\n')
+      const head = repo.commit('b')
+      const touching: Record<string, TouchRef> = {
+        adds: ref(a, 'add@0', 1, 3),
+        subtracts: ref(other, 'sub@0', 1, 3),
+      }
+      const record = (at: string, titles: string[]): void => {
+        writeShard(repo.root, 'run.ndjson', shardText(head, titles.map((title) => (
+          { title, file: spec, touches: [touching[title]!] }
+        ))))
+      }
+      const cbd = createCbd({ root: repo.root, select: { refresh: 1 } })
+      record('first', ['adds', 'subtracts'])
+      cbd.build({ full: true })
+      assert.notEqual(commit, head)
+
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      record('second', ['adds'])
+      cbd.build({ incremental: true })
+      const carried = loadMap(repo.root, head).map.tests.find((test) => test.title === 'subtracts')!
+      assert.ok(carried.recordedAt !== undefined)
+
+      const answer = cbd.select()
+      assert.ok(answer.selection.reasons.some((reason) => reason.kind === 'refresh'))
+      assert.deepEqual(answer.selected.map((test) => test.title).sort(), ['adds', 'subtracts'])
+      record('third', ['adds'])
+      cbd.build({ incremental: true })
+      assert.equal(loadMap(repo.root, head).map.nonGreen, undefined)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a chain of partial maps records its last full build, and expires', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

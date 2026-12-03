@@ -51,6 +51,11 @@ export interface TestEntry {
   title: string
   file: string | null
   /**
+   * When the recording this test's evidence comes from was built. Absent when that
+   * is this map's own build; set on a test carried from an earlier one.
+   */
+  recordedAt?: string
+  /**
    * Disambiguates a repeated `(file, title)` within one map.
    *
    * Absent for the first occurrence, then 1, 2, … for later ones in recording
@@ -1108,15 +1113,20 @@ export function carryMap(
   }
 
   const tests: TestEntry[] = [...next.tests]
+  /** A carried entry, dated by the build that last ran it. */
+  const aged = (index: number): TestEntry => {
+    const entry = base.tests[index]!
+    return { ...entry, recordedAt: entry.recordedAt ?? base.builtAt }
+  }
   const newIndex = new Map<number, number>()
   for (const index of carried) {
     newIndex.set(index, tests.length)
-    tests.push(base.tests[index]!)
+    tests.push(aged(index))
   }
   const keptIndex = new Map<number, number>()
   for (const index of opaqueKept) {
     keptIndex.set(index, tests.length)
-    tests.push(base.tests[index]!)
+    tests.push(aged(index))
   }
 
   const cloneFunctions = (

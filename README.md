@@ -305,6 +305,7 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `requireService` | `true` makes `cbd collect` fail, and build nothing, when no service shard was recorded (also `--require-service`). For suites whose server runs in another process. |
 | `testFilePolicy` | `"known"` (default) selects the tests the map knows a changed test file defines and warns; `"file"` runs every test in that file, including ones the edit added; `"all"` forces the suite. |
 | `maxAgeCommits` | How old a map may be before it is stale. Default 50. |
+| `refresh` | Add this many tests with the oldest evidence to each selection that an in-scope change makes (reason `refresh`). A map of *T* tests kept by partial runs then has every test re-recorded within about *T* / `refresh` updates. It does not reset `maxUpdates`. Off by default. |
 | `maxUpdates` / `maxFullAgeCommits` | Limits on a map kept current by partial runs: past this many partial updates, or this many commits since every test last ran in one build, the answer is `all` (reason `chain-expired`). Off by default. |
 | `strict` | `true` makes a stale or dirty map force a full run instead of warning. |
 | `stateDir` | Where shards and maps live. Default `.cbd`. |

@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`refresh`** (config): each selection also runs that many of the tests whose evidence is oldest,
+  so a map kept current by partial runs is re-recorded over time.
+
 - **`cbd doctor`** lists what costs a map precision or trust: built from a dirty tree, past its
   limits, partial chain, partial or unfinished files, owed tests, code a diff cannot show.
 
