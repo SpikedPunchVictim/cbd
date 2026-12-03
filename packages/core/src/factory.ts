@@ -15,6 +15,7 @@
  * State lives under `stateDir` (default `.cbd`): shards in `<stateDir>/shards`, maps
  * in `<stateDir>/maps/<commit>/map.json`.
  */
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -219,6 +220,11 @@ export interface SelectResult {
    */
   changes: Change[]
   map: MapSummary
+  /**
+   * With `split`, a subset only: equal for jobs that divided the same work the same way.
+   * Jobs whose keys differ saw different maps or trees, and a test file can be in no share.
+   */
+  splitKey?: string
   /**
    * The tests the selection names, resolved against the map it was made from.
    *
@@ -437,7 +443,7 @@ function splitSelection(
   selection: Selection,
   selected: TestEntry[],
   { index, total }: { index: number; total: number },
-): TestEntry[] {
+): { selected: TestEntry[]; key: string } {
   if (!Number.isInteger(total) || !Number.isInteger(index) || index < 1 || index > total) {
     throw new Error(`cbd: split wants 1 <= index <= total, not ${String(index)}/${String(total)}`)
   }
@@ -470,7 +476,10 @@ function splitSelection(
   const files = (selection.files ?? []).filter((file) => mine.has(unit({ file, title: '' })))
   if (files.length > 0) selection.files = files
   else delete selection.files
-  return selected.filter((test) => mine.has(unit(test)))
+  return {
+    selected: selected.filter((test) => mine.has(unit(test))),
+    key: createHash('sha256').update(JSON.stringify([total, ordered])).digest('hex').slice(0, 12),
+  }
 }
 
 /** One answer per changed path, so a caller never has to infer one from silence. */
@@ -1350,10 +1359,11 @@ export function createCbd(configured: CbdConfig): Cbd {
         selection,
         new Set(base.ignored),
       )
-      const selected =
+      const share =
         options.split === undefined || selection.mode === 'all'
-          ? everything
+          ? undefined
           : splitSelection(root, loaded.map.tests, selection, everything, options.split)
+      const selected = share?.selected ?? everything
       const duration = (entry: TestEntry): number => entry.durationMs ?? 0
       const chosen = selection.mode === 'all' ? loaded.map.tests : selected
       return {
@@ -1361,6 +1371,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         changes,
         map: info,
         selected,
+        ...(share === undefined ? {} : { splitKey: share.key }),
         estimate: {
           milliseconds: chosen.reduce((sum, entry) => sum + duration(entry), 0),
           totalMilliseconds: loaded.map.tests.reduce((sum, entry) => sum + duration(entry), 0),

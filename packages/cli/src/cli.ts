@@ -81,7 +81,7 @@ Usage:
               [--patch <file.diff> | --change <path>:<start>[-<end>]]
               [--emit-selection <path>]
               [--emit-selection-dir <dir> --suite <name>=<glob,...> ...]
-              [--order impact] [--split <index>/<total>] [--format text|json|summary]
+              [--order impact] [--split <index>/<total> [--split-key <key>]] [--format text|json|summary]
   cbd explain <file>[:<line>] [--root <dir>] [--format json]
   cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
   cbd reaches --batch <rows.json> [--format json]
@@ -205,6 +205,18 @@ function runSelect(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): num
   }
   if (parsed.split !== undefined && result.selection.mode === 'all') {
     io.err('cbd: warning: "all" is not split; every job runs the whole suite')
+  }
+  // An `all` answer has no key: that job runs everything, so nothing can fall between shares.
+  if (result.splitKey !== undefined) {
+    if (parsed.splitKey !== undefined && parsed.splitKey !== result.splitKey) {
+      removeEmittedSelections(parsed)
+      io.err(
+        `cbd: this job divided the tests differently (split key ${result.splitKey}, expected ` +
+          `${parsed.splitKey}), so it saw another map or tree; run every test`,
+      )
+      return EXIT.error
+    }
+    io.err(`cbd: split key ${result.splitKey}`)
   }
   // `--change` asks "what if"; it is not a run's selection, and a share of one is
   // not another selection.

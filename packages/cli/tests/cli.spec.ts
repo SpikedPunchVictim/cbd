@@ -358,6 +358,24 @@ test.group('cbd select', () => {
     }
   })
 
+  test('--split-key fails a job that divided the tests differently', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const first = invoke(root, 'select', '--split', '1/2', '--format', 'json')
+      const { splitKey } = JSON.parse(first.out.join('\n')) as { splitKey: string }
+      assert.equal(invoke(root, 'select', '--split', '2/2', '--split-key', splitKey).code, EXIT.ok)
+      const other = invoke(root, 'select', '--split', '2/2', '--split-key', 'feedfacecafe')
+      assert.equal(other.code, EXIT.error)
+      assert.match(other.err.join('\n'), /divided the tests differently/)
+      assert.deepEqual(other.out, [])
+      assert.equal(invoke(root, 'select', '--split-key', splitKey).code, EXIT.usage)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('--format summary counts owed tests as a reason', () => {
     const lines = summaryLines({
       selection: { mode: 'subset', tests: [0], reasons: [], owed: [{ title: 'fails', file: null }], warnings: [], ignored: [] },

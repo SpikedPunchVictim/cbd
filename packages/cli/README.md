@@ -13,7 +13,7 @@ pnpm add -D @spikedpunch/cbd-cli @spikedpunch/cbd
 ```sh
 cbd --version
 cbd build   [--commit <sha>] [--partial] [--root <dir>] [--format json]
-cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--split <i>/<n>] [--commit <sha>]
+cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--split <i>/<n> [--split-key <key>]] [--commit <sha>]
 cbd explain <file>[:<line>] [--root <dir>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
 cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
@@ -120,8 +120,10 @@ pnpm exec cbd select --split 2/4 --emit-selection sel.json
 
 Job 2 of 4 gets its share: whole test files, balanced by the durations in the map, divided the same
 way on every machine that has the same commit and map.
-Nothing checks that the jobs agree: give every job the same map and the same tree, or a test file can
-land in no job. A share can be empty (exit `0`, no selection
+Give every job the same map and the same tree, or a test file can land in no job. To check it, take
+the key from one `cbd select --split 1/<n>` before the jobs start (it is on stderr, and `splitKey` in
+`--format json`) and pass `--split-key <key>` to every job: a job that divided the tests differently
+exits `1` and writes no selection. A share can be empty (exit `0`, no selection
 file): skip the run. An `all` answer is not split, so every job runs everything. `selection.reasons`
 and `selection.paths` still describe the whole selection. Build one map from all the jobs' shards.
 

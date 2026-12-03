@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- `select --split` reports a split key, and `--split-key` fails a job that divided the tests
+  differently.
+
 - `build --variance` reports the functions a test reached in only some of its recordings.
 
 - `collect --repeat <n>` records one command several times and builds from all the runs.

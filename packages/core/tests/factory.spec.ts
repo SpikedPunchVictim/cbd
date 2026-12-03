@@ -435,6 +435,10 @@ test.group('createCbd', () => {
       )
       assert.deepEqual(parts.map((part) => part.selected.length).sort(), [2, 4])
       assert.equal(parts[0]!.selection.tests.length, parts[0]!.selected.length)
+      // Jobs that divided the same work the same way agree on the key; others do not.
+      assert.equal(parts[0]!.splitKey, parts[1]!.splitKey)
+      assert.notEqual(cbd.select({ split: { index: 1, total: 3 } }).splitKey, parts[0]!.splitKey)
+      assert.equal(whole.splitKey, undefined)
       assert.throws(() => cbd.select({ split: { index: 3, total: 2 } }), /split/)
     } finally {
       cleanup()

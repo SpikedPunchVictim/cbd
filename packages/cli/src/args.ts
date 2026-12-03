@@ -79,6 +79,8 @@ export interface ParsedArgs {
   full: boolean
   /** `select`: which share of the subset to answer with, from 1. */
   split?: { index: number; total: number }
+  /** `select --split`: the key every job must come to. */
+  splitKey?: string
   /** `select`: a second map commit to compare `--commit`'s choice with. */
   against?: string
   /** `select`: warning codes `--strict` accepts. */
@@ -155,6 +157,7 @@ const VALUE_FLAGS = new Set([
   'allow',
   'against',
   'split',
+  'split-key',
 ])
 
 /** Flags that may be given more than once; each value is kept. */
@@ -184,7 +187,7 @@ const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
   build: ['commit', 'partial', 'incremental', 'full', 'base', 'variance'],
-  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against', 'split'],
+  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against', 'split', 'split-key'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit', 'selections'],
@@ -550,6 +553,10 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   if (shares !== undefined && (split === undefined || split.index < 1 || split.index > split.total)) {
     throw new UsageError(`--split takes <index>/<total> with 1 <= index <= total, not "${shares}"`)
   }
+  const splitKey = stringOf(flags, 'split-key')
+  if (splitKey !== undefined && split === undefined) {
+    throw new UsageError('--split-key needs --split')
+  }
   const label = stringOf(flags, 'label')
   // It becomes part of a shard's file name.
   if (label !== undefined && !/^[\w-]+$/.test(label)) {
@@ -599,6 +606,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(label === undefined ? {} : { label }),
     ...(against === undefined ? {} : { against }),
     ...(split === undefined ? {} : { split }),
+    ...(splitKey === undefined ? {} : { splitKey }),
     ...(batch === undefined ? {} : { batch: resolve(cwd, batch) }),
     ...(emitSelection === undefined ? {} : { emitSelection: resolve(cwd, emitSelection) }),
     ...(emitSelectionDir === undefined ? {} : { emitSelectionDir: resolve(cwd, emitSelectionDir) }),
