@@ -296,7 +296,7 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | --- | --- |
 | `include` / `exclude` | Repository-relative globs limiting which changed files the selection considers. |
 | `alwaysAll` | Globs whose changes always force a full run (schema-only or generated files, for example). |
-| `alwaysSelect` | Tests every matching subset must also run, for oracles that read sources as text. Each entry is `{ "tests": ["file" or "file > title"], "when": ["glob"] }`; `when` is optional. An entry the map cannot resolve forces a full run and warns. |
+| `alwaysSelect` | Tests every matching subset must also run, for oracles that read sources as text. Each entry is `{ "tests": ["file" or "file > title"], "when": ["glob"] }`; `when` is optional. An entry the map cannot resolve forces a full run and warns. For a flaky test: a failure marks no file partial (the test is selected by name until it passes), so listing it here with no `when` is all a quarantine needs. |
 | `unknownPolicy` | `"all"` (default) or `"ignore"`: what a changed file the map has never seen means. |
 | `unknownPolicyFor` | Per-glob overrides for an unknown file: `[{ "paths": ["tools/**"], "policy": "ignore" }]`. First match wins; a known file is unaffected; an ignored path is named in `selection.ignored`. |
 | `betweenPolicy` | `"all"` (default) or `"ignore"`: what code executed outside any test window means. |
