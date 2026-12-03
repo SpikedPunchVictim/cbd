@@ -278,7 +278,7 @@ test.group('createCbd', () => {
       record()
       rmSync(preload)
       const cbd = createCbd({ root: repo.root })
-      assert.deepEqual(cbd.build().ignoredCode, [join('gen', 'preload.js')])
+      assert.deepEqual(cbd.build().unseenCode, [join('gen', 'preload.js')])
 
       // A missing script git does not ignore could be a real change.
       const kept = join(dirname(dirname(a)), 'src/gone.js')
@@ -289,6 +289,30 @@ test.group('createCbd', () => {
       )
       rmSync(kept)
       assert.throws(() => cbd.build(), /cannot read/)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('tests that ran code outside the repository are selected on every change', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      // Any real file outside the fixture repository and the temp directory.
+      const sibling = fileURLToPath(import.meta.url)
+      writeShard(
+        repo.root,
+        'run.ndjson',
+        shardText(commit, [
+          { title: 'linked', file: spec, touches: [ref(sibling, 'add@0', 1, 3)] },
+          { title: 'local', file: spec, touches: [ref(a, 'add@0', 1, 3)] },
+          { title: 'elsewhere', file: spec, touches: [] },
+        ]),
+      )
+      const cbd = createCbd({ root: repo.root })
+      assert.equal(cbd.build().unseenCode?.length, 1)
+      // Editing `a` reaches its own test and, with it, the one no diff can speak for.
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      assert.deepEqual(cbd.select().selected.map((entry) => entry.title).sort(), ['linked', 'local'])
     } finally {
       cleanup()
     }

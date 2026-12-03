@@ -299,8 +299,10 @@ Input: one `RawSnapshot` per source. Output: `Touches` — a set of `(file, func
    that shard (before any given to the build), so lanes running different copies build together. If
    the map still holds executed code at a path git ignores (a copy no rule covers, generated code),
    no diff can report a change to it: the build marks the tests that ran it `opaque`, selecting them
-   on every in-scope change, and names the files (`BuildResult.ignoredCode`). Copies outside the
-   repository are not detected.
+   on every in-scope change, and names the files (`BuildResult.unseenCode`). Executed code outside the
+   repository is treated the same way (a linked sibling package, a deployed copy), except under the
+   temp directory, where it is mostly modules a test wrote for itself; a copy placed there needs a
+   relocation rule.
 4. **Name the function stably.** The key must survive edits elsewhere in the file, so it is not a
    line number. Use `name@ordinal`: the function's name (V8's `functionName`, or the nearest
    enclosing named function plus `>anon`) plus its ordinal among same-named functions in that file.

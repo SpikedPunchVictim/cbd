@@ -57,9 +57,10 @@ until a tag is pushed and the publish workflow runs.
 - **Each shard records its relocation rules.** The build took one `CBD_RELOCATE_FROM`/`TO` pair, so
   a second deployed copy stayed keyed under its own folder and a change to the source silently missed
   its tests. Lanes with different rules now build together.
-- **Tests that ran code git ignores are selected on every change.** No diff can report an edit to
-  such a path. The build marks them `opaque` and names the files (`ignoredCode`). This widens
-  selections for suites that execute generated, git-ignored code inside the repository.
+- **Tests that ran code no diff can report are selected on every change:** code git ignores, and code
+  outside the repository such as a linked sibling package (outside the temp directory). The build
+  marks them `opaque` and names the files (`unseenCode`). This widens selections for suites that
+  execute such code.
 
 - **A changed data file that was read while a test file loaded runs everything.** Such a file can be a
   table of cases, and a case added to it ran in no recording, so it was never selected. This applies

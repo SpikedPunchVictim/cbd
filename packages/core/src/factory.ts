@@ -15,6 +15,7 @@
  * State lives under `stateDir` (default `.cbd`): shards in `<stateDir>/shards`, maps
  * in `<stateDir>/maps/<commit>/map.json`.
  */
+import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { realpath } from './paths.js'
@@ -132,10 +133,11 @@ export interface BuildResult {
   /** Present when the map carried tests forward; `partial` is how many files it could not. */
   incremental?: { base: string; carried: number; partial: number }
   /**
-   * Files whose code ran and which git ignores, relative to the root. No diff can
-   * report a change to them, so the tests that ran them are marked `opaque`.
+   * Files whose code ran and which no diff can report a change to — git ignores
+   * them, or they are outside the repository — relative to the root. The tests
+   * that ran them are marked `opaque`.
    */
-  ignoredCode?: string[]
+  unseenCode?: string[]
 }
 
 export interface SelectOptions {
@@ -514,14 +516,15 @@ function dirtyFiles(root: string, stateDir: string, mapsDir: string | undefined)
 }
 
 /**
- * Mark the tests that ran code git ignores, and return those files.
- *
- * Typically a copy of the source with no relocation rule, or generated code. An
- * edit to the original never names such a path, so without the marker the tests
- * that ran it would silently stop being selected. Dependencies and the state
- * directory are not part of this.
+ * Mark the tests that ran code no diff can report a change to, and return those
+ * files: ones git ignores (a copy of the source with no relocation rule,
+ * generated code) and ones outside the repository (a linked sibling package).
+ * Without the marker the tests that ran them would silently stop being selected.
+ * Dependencies and the state directory are not part of this, nor are files under
+ * the temp directory outside the repository, which are mostly modules a test
+ * writes for itself.
  */
-function markIgnoredCode(root: string, stateDir: string, map: CoverageMap): string[] {
+function markUnseenCode(root: string, stateDir: string, map: CoverageMap): string[] {
   let top: string
   try {
     top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
@@ -530,29 +533,39 @@ function markIgnoredCode(root: string, stateDir: string, map: CoverageMap): stri
     return []
   }
   const stateRoot = resolve(root, stateDir)
-  const candidates = [
-    ...new Set([...Object.keys(map.files), ...map.load.map((ref) => ref[0])]),
-  ].filter(
-    (file) =>
-      inside(file, top) && !inside(file, stateRoot) && !file.split(sep).includes('node_modules'),
+  const temps = [tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp'])].flatMap((dir) =>
+    existsSync(dir) ? [realpath(dir)] : [],
   )
-  if (candidates.length === 0) return []
-  let ignored: string[]
-  try {
-    ignored = execFileSync('git', ['check-ignore', '-z', '--stdin'], {
-      cwd: top,
-      input: candidates.join('\0'),
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    })
-      .split('\0')
-      .filter((file) => file !== '')
-  } catch (error) {
-    // Exit status 1 is git's answer "none of these".
-    if ((error as { status?: number }).status === 1) return []
-    throw new Error(`cbd: git check-ignore failed in ${top}: ${String(error)}`)
+  const ran = [...new Set([...Object.keys(map.files), ...map.load.map((ref) => ref[0])])].filter(
+    (file) => !inside(file, stateRoot) && !file.split(sep).includes('node_modules'),
+  )
+  const outside = ran.filter(
+    (file) => !inside(file, top) && !temps.some((dir) => inside(file, dir)),
+  )
+  const candidates = ran.filter((file) => inside(file, top))
+  let ignored: string[] = []
+  if (candidates.length > 0) {
+    try {
+      ignored = execFileSync('git', ['check-ignore', '-z', '--stdin'], {
+        cwd: top,
+        input: candidates.join('\0'),
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      })
+        .split('\0')
+        .filter((file) => file !== '')
+    } catch (error) {
+      // Exit status 1 is git's answer "none of these".
+      if ((error as { status?: number }).status !== 1) {
+        throw new Error(`cbd: git check-ignore failed in ${top}: ${String(error)}`)
+      }
+    }
   }
-  for (const file of ignored) {
+  const unseen = [
+    ...ignored.map((file) => [file, 'which git ignores'] as const),
+    ...outside.map((file) => [file, 'which is outside the repository'] as const),
+  ]
+  for (const [file, why] of unseen) {
     const tests = new Set<number>()
     for (const entry of Object.values(map.files[file] ?? {})) {
       for (const index of entry.tests) tests.add(index)
@@ -563,10 +576,10 @@ function markIgnoredCode(root: string, stateDir: string, map: CoverageMap): stri
     if (tests.size === 0) continue
     map.opaque = {
       ...map.opaque,
-      [`runs ${relative(root, file)}, which git ignores`]: [...tests].sort((a, b) => a - b),
+      [`runs ${relative(root, file)}, ${why}`]: [...tests].sort((a, b) => a - b),
     }
   }
-  return ignored.map((file) => relative(root, file)).sort()
+  return unseen.map(([file]) => relative(root, file)).sort()
 }
 
 const LOCKFILES = new Set([
@@ -889,7 +902,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         // a change under a listed directory still reaches its lister.
         keepDir: (path) => inside(path, root),
       })
-      const ignoredCode = markIgnoredCode(root, stateDir, map)
+      const unseenCode = markUnseenCode(root, stateDir, map)
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
@@ -965,7 +978,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         files: Object.keys(out.files).length,
         shards: out.shards,
         ...(incremental === undefined ? {} : { incremental }),
-        ...(ignoredCode.length === 0 ? {} : { ignoredCode }),
+        ...(unseenCode.length === 0 ? {} : { unseenCode }),
       }
     },
 

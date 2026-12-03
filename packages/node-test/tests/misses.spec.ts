@@ -400,7 +400,7 @@ test.group('misses', () => {
         }
       }
       const built = project.cbd().build()
-      assert.equal(built.ignoredCode, undefined)
+      assert.equal(built.unseenCode, undefined)
       project.write('src/math.js', MATH.replace('a + b', 'b + a'))
       const titles = project.cbd().select().selected.map((entry) => entry.title).sort()
       assert.deepEqual(titles, ['through lane 1', 'through lane 2'])
