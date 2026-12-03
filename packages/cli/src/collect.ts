@@ -79,6 +79,8 @@ export interface CollectOptions {
   allowRemote: boolean
   /** Fail, and build nothing, when the run wrote no service shard. */
   requireService?: boolean
+  /** Run the command this many times, one build over all the recordings. */
+  repeat?: number
   /** Exit 1 when a selected test did not run and its file does not say why. */
   requireSelected?: boolean
   out(line: string): void
@@ -360,14 +362,18 @@ export function collect(options: CollectOptions): number {
   const shardsBefore = shardSizes(shardDir)
   const started = performance.now()
   const command = spawnPlan(options.exec)
-  const result = spawnSync(command.file, command.args, {
-    shell: command.shell,
-    cwd: options.cwd,
-    env: childEnv(options, shard, selectionPath, plan.titles),
-    // The suite is the user's to watch: forwarding rather than capturing keeps it
-    // interactive and keeps its output where they expect it.
-    stdio: 'inherit',
-  })
+  const spawn = () =>
+    spawnSync(command.file, command.args, {
+      shell: command.shell,
+      cwd: options.cwd,
+      env: childEnv(options, shard, selectionPath, plan.titles),
+      // The suite is the user's to watch: forwarding rather than capturing keeps it
+      // interactive and keeps its output where they expect it.
+      stdio: 'inherit',
+    })
+  // Every run gets the same CBD_SHARD; the sink keeps each recording beside the last.
+  let result = spawn()
+  for (let run = 1; run < (options.repeat ?? 1) && result.status === 0; run += 1) result = spawn()
   const elapsedMs = Math.round(performance.now() - started)
 
   if (result.error !== undefined) {

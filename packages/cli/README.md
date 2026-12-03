@@ -184,6 +184,12 @@ selected tests no command ran (`--format json` for a script). `--no-build` repor
 `begin --no-select` runs without narrowing; if a spec the earlier map knows records nothing, its
 tests are carried over, not dropped (`cbd build --full` starts clean). There is one session per checkout: `begin` replaces it.
 
+### Repeating a recording
+
+`cbd collect --repeat <n> -- <command>` runs the command `n` times and builds one map from every
+run, for suites whose tests do not reach the same code each time. It stops at the first failing run
+and answers its status; nothing is built then.
+
 ### `cbd verify`
 
 Measures selection before you trust it. It selects for the changes since the map's commit (or

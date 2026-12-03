@@ -1072,6 +1072,49 @@ test.group('cbd verify and select --against', () => {
     }
   })
 
+  test('collect --repeat unions what each run of one command reached', () => {
+    const { repo, root, spec, cleanup } = prepared()
+    try {
+      repo.write('src/b.ts', 'export function sub(a, b) {\n  return a - b;\n}\n')
+      repo.write('src/c.ts', 'export function mul(a, b) {\n  return a * b;\n}\n')
+      const commit = repo.commit('b and c')
+      const adapter = import.meta.resolve('@spikedpunch/cbd/adapter')
+      const suite = join(root, '.cbd', 'suite.mjs')
+      const count = join(root, '.cbd', 'count')
+      // Run n records the nth recording, so only a repeat sees both functions.
+      const recordings = ['src/b.ts', 'src/c.ts'].map((file, index) =>
+        shardText(commit, [
+          { title: 'adds', file: spec, touches: [[join(root, file), `${index === 0 ? 'sub' : 'mul'}@0`, 1, 3]] },
+        ]),
+      )
+      writeFileSync(
+        suite,
+        `import { FileSink } from ${JSON.stringify(adapter)}\n` +
+          "import { existsSync, readFileSync, writeFileSync } from 'node:fs'\n" +
+          `const count = ${JSON.stringify(count)}\n` +
+          "const run = existsSync(count) ? Number(readFileSync(count, 'utf8')) : 0\n" +
+          'writeFileSync(count, String(run + 1))\n' +
+          'const sink = new FileSink(process.env.CBD_SHARD)\n' +
+          'sink.reset()\n' +
+          `for (const line of ${JSON.stringify(recordings)}[run % 2].trim().split('\\n')) sink.append(line)\n` +
+          'process.exitCode = run === 2 ? 3 : 0\n',
+      )
+      const done = invoke(root, 'collect', '--no-select', '--repeat', '2', '--', node, suite)
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+      const { map } = loadMap(root, commit)
+      assert.equal(map.tests.length, 1)
+      assert.deepEqual(
+        ['sub', 'mul'].filter((name) => JSON.stringify(map.files).includes(`${name}@0`)),
+        ['sub', 'mul'],
+      )
+      // The third run fails: its status is the answer, and no fourth run happens.
+      assert.equal(invoke(root, 'collect', '--no-select', '--repeat', '3', '--', node, suite).code, 3)
+      assert.equal(readFileSync(count, 'utf8'), '3')
+    } finally {
+      cleanup()
+    }
+  })
+
   test('select --against shows what only one of two maps chooses', () => {
     const { repo, root, cleanup } = prepared()
     try {

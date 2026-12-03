@@ -67,6 +67,8 @@ export interface ParsedArgs {
   /** `collect`: the target is not loopback, and attaching to it is intended. */
   allowRemote: boolean
   requireService: boolean
+  /** `collect`: run the command this many times and union the recordings. */
+  repeat?: number
   /** `collect`/`finish`: fail when a selected test did not run. */
   requireSelected: boolean
   /** `build`/`collect`: carry untouched tests forward from an earlier map. */
@@ -135,6 +137,7 @@ const VALUE_FLAGS = new Set([
   'commit',
   'since',
   'shard',
+  'repeat',
   'keep',
   'file',
   'patch',
@@ -183,7 +186,7 @@ const ALLOWED: Record<Command, readonly string[]> = {
   reaches: ['commit', 'file', 'batch'],
   stats: ['commit', 'selections'],
   flaky: [],
-  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service', 'require-selected'],
+  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service', 'require-selected', 'repeat'],
   begin: ['select'],
   run: ['label'],
   finish: ['build', 'require-selected'],
@@ -525,6 +528,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   }
   const file = stringOf(flags, 'file')
   const keep = positiveIntOf(flags, 'keep')
+  const repeat = positiveIntOf(flags, 'repeat')
   const patch = stringOf(flags, 'patch')
   const change = stringOf(flags, 'change')
   const against = stringOf(flags, 'against')
@@ -584,6 +588,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     requireSelected: flags.get('require-selected') === true,
     ...(file === undefined ? {} : { file }),
     ...(keep === undefined ? {} : { keep }),
+    ...(repeat === undefined ? {} : { repeat }),
     ...(patch === undefined ? {} : { patch: resolve(cwd, patch) }),
     ...(change === undefined ? {} : { change }),
     ...(order === undefined ? {} : { order }),

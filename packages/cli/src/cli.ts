@@ -89,7 +89,7 @@ Usage:
   cbd flaky   [--root <dir>] [--format json]
   cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
               [--target <host:port|ws://url> [--allow-remote]] [--require-service]
-              [--require-selected]
+              [--require-selected] [--repeat <n>]
               -- <test command>
   cbd begin   [--no-select] [--root <dir>] [--format json]
   cbd run     [--label <name>] -- <test command>
@@ -712,6 +712,7 @@ function runCollect(
     allowRemote: parsed.allowRemote,
     requireService: parsed.requireService,
     requireSelected: parsed.requireSelected,
+    ...(parsed.repeat === undefined ? {} : { repeat: parsed.repeat }),
     ...(parsed.target === undefined ? {} : { target: parsed.target }),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),
     ...(parsed.shard === undefined ? {} : { shard: parsed.shard }),
