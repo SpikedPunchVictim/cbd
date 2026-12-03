@@ -1109,6 +1109,11 @@ export class Recorder {
     this.#testCount += 1
   }
 
+  /** Name every test `file` declares, whether or not it ran. */
+  declared(file: string, titles: string[]): void {
+    this.#windows.commit({ type: 'declared', file, titles })
+  }
+
   /**
    * Drop the open window without recording it.
    *

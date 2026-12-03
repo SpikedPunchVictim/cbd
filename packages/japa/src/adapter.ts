@@ -271,6 +271,18 @@ export function installJapaAdapter(
   const finish = (): Promise<void> => {
     if (finished !== null) return finished
     finished = (async () => {
+      guarded(() => {
+        const byFile = new Map<string, string[]>()
+        for (const suite of options.runner?.suites ?? []) {
+          for (const entry of suite.stack.flatMap((e) => ('tests' in e ? e.tests : [e]))) {
+            const file = absolute(entry.options.meta?.fileName ?? null)
+            if (file !== null) byFile.set(file, [...(byFile.get(file) ?? []), entry.options.title])
+          }
+        }
+        for (const recorder of recorders) {
+          for (const [file, titles] of byFile) recorder.declared(file, titles)
+        }
+      })
       // Generated coordinates are fetched here, after the last test and outside
       // every window (`cbd-x2j`). A source that cannot prepare is a no-op.
       for (const recorder of recorders) {

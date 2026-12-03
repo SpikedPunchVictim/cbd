@@ -41,6 +41,8 @@ beforeAll(() => { throw new Error('db down') })
 test('under a file hook', () => {})
 `
 
+let declared: string[] = []
+
 /** Runs the two specs recording, and returns every test record as `title status`. */
 function record(selection?: string[]): string[] {
   const dir = mkdtempSync(join(packageRoot, 'cbd-vitest-hook-'))
@@ -66,9 +68,11 @@ function record(selection?: string[]): string[] {
       encoding: 'utf8',
     })
     assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`)
-    return readdirSync(dir)
+    const records = readdirSync(dir)
       .filter((name) => name.endsWith('.ndjson'))
       .flatMap((name) => parseShard(readFileSync(join(dir, name), 'utf8'), name))
+    declared = records.flatMap((entry) => (entry.type === 'declared' ? entry.titles : []))
+    return records
       .flatMap((entry) => (entry.type === 'test' ? [`${entry.title}: ${entry.status}`] : []))
       .sort()
   } finally {
@@ -82,6 +86,19 @@ test('tests cut off by a failing beforeAll are recorded as failed, static skips 
     'all > first: failed',
     'ok: passed',
     'under a file hook: failed',
+  ])
+})
+
+test('the shard names every declared test, skipped and filtered ones included', () => {
+  record(['ok'])
+  assert.deepEqual(declared.sort(), [
+    'all > deeper > second',
+    'all > first',
+    'all > static skip',
+    'later',
+    'off > never',
+    'ok',
+    'under a file hook',
   ])
 })
 

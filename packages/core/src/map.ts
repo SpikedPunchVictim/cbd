@@ -895,7 +895,12 @@ export function carryMap(
   ) => { start: number; end: number } | null,
   due: ReadonlySet<number> = new Set(),
   /** A test that no longer exists, so a run without it still ran everything. */
-  gone: (test: { file: string | null }) => boolean = () => false,
+  gone: (test: { file: string | null; title: string }) => boolean = () => false,
+  /**
+   * Positive evidence a test was renamed or deleted, and so is owed nothing. Not
+   * running is not evidence: a filter inside one spec looks the same.
+   */
+  removed: (test: { file: string | null; title: string }) => boolean = () => false,
 ): CoverageMap {
   const keyOf = (test: TestEntry): string =>
     `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
@@ -914,7 +919,8 @@ export function carryMap(
     }
     if (!nextKeys.has(identity(entry))) owed.set(identity(entry), entry)
   }
-  for (const entry of base.nonGreen ?? []) owe(entry)
+  // A renamed or deleted test would otherwise be owed for ever.
+  for (const entry of base.nonGreen ?? []) if (!removed(entry)) owe(entry)
   // A test the change selects that reported nothing has evidence nobody has checked
   // against the change. The exception is a spec that was edited and did run: a
   // title missing from it was renamed or deleted.
@@ -923,7 +929,7 @@ export function carryMap(
   )
   for (const index of due) {
     const test = base.tests[index]
-    if (test === undefined) continue
+    if (test === undefined || removed(test)) continue
     if (test.file !== null && changed.has(test.file) && ranFiles.has(test.file)) continue
     owe(test)
   }

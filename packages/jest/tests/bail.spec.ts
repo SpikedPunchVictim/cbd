@@ -14,9 +14,10 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const jest = join(packageRoot, 'node_modules', 'jest', 'bin', 'jest.js')
 
 /** `parseShard` refuses a shard with no end record. */
-function complete(path: string): boolean {
+function complete(path: string, inspect?: (records: ReturnType<typeof parseShard>) => void): boolean {
   try {
-    parseShard(readFileSync(path, 'utf8'), path)
+    const records = parseShard(readFileSync(path, 'utf8'), path)
+    inspect?.(records)
     return true
   } catch (error) {
     assert.match(String(error), /no end record/)
@@ -25,7 +26,11 @@ function complete(path: string): boolean {
 }
 
 /** Runs one spec recording, and returns whether its shard was completed. */
-function completes(spec: string, args: string[]): boolean {
+function completes(
+  spec: string,
+  args: string[],
+  inspect?: (records: ReturnType<typeof parseShard>) => void,
+): boolean {
   const dir = mkdtempSync(join(packageRoot, 'cbd-jest-bail-'))
   try {
     writeFileSync(join(dir, 'a.test.js'), spec)
@@ -46,7 +51,7 @@ function completes(spec: string, args: string[]): boolean {
     )
     const [shard] = readdirSync(dir).filter((name) => name.endsWith('.ndjson'))
     assert.ok(shard, `no shard:\n${result.stdout}\n${result.stderr}`)
-    return complete(join(dir, shard))
+    return complete(join(dir, shard), inspect)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -62,4 +67,15 @@ test('a failing suite under --bail leaves its shard incomplete', () => {
 test('a passing suite under --bail, or a failing one without it, completes', () => {
   assert.equal(completes(PASSING, ['--bail']), true)
   assert.equal(completes(FAILING, []), true)
+})
+
+test('the shard names every declared test, skipped ones included', () => {
+  const spec =
+    `test('top', () => {})\ntest.skip('static skip', () => {})\ntest.todo('later')\n` +
+    `describe('group', () => { test('inner', () => {}) })\n`
+  let declared: string[] = []
+  completes(spec, ['-t', 'top'], (records) => {
+    declared = records.flatMap((entry) => (entry.type === 'declared' ? entry.titles : []))
+  })
+  assert.deepEqual(declared.sort(), ['group > inner', 'later', 'static skip', 'top'])
 })

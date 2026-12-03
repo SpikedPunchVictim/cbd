@@ -210,11 +210,17 @@ interface EndedRunner {
  * `beforeEach` hook, or `--bail`, drops them without an event. Unreported, they
  * would be absent from the map and no later change would select them.
  */
-export function attachCutOff(runner: object, recorder: Pick<Recorder, 'testCutOff'>): void {
+export function attachCutOff(
+  runner: object,
+  recorder: Pick<Recorder, 'testCutOff' | 'declared'>,
+): void {
   const ended = runner as EndedRunner
   ended.on('end', () => {
+    const byFile = new Map<string, string[]>()
     const visit = (suite: Mocha.Suite): void => {
       for (const test of suite.tests) {
+        const file = absolute(test.file ?? null)
+        if (file !== null) byFile.set(file, [...(byFile.get(file) ?? []), test.fullTitle()])
         if (test.state !== undefined || test.isPending() || reported.has(test)) continue
         const grep = ended._grep
         if (grep !== undefined) {
@@ -226,6 +232,7 @@ export function attachCutOff(runner: object, recorder: Pick<Recorder, 'testCutOf
       for (const child of suite.suites) visit(child)
     }
     if (ended.suite !== undefined) visit(ended.suite)
+    for (const [file, titles] of byFile) recorder.declared(file, titles)
   })
 }
 

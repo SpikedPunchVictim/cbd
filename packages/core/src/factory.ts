@@ -945,6 +945,16 @@ export function createCbd(configured: CbdConfig): Cbd {
           // What the run was due to execute, by the same rules `select` applies.
           const { selection } = cbd.select({ commit: base })
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
+          const declared = new Map<string, Set<string>>()
+          for (const record of inputs.flatMap((input) => input.records)) {
+            if (record.type !== 'declared') continue
+            const titles = declared.get(record.file) ?? new Set()
+            for (const title of record.titles) titles.add(title)
+            declared.set(record.file, titles)
+          }
+          const removed = (test: { file: string | null; title: string }): boolean =>
+            test.file !== null &&
+            (!existsSync(test.file) || declared.get(test.file)?.has(test.title) === false)
           const due = new Set(
             selection.mode === 'all' ? earlier.map.tests.keys() : selection.tests,
           )
@@ -957,10 +967,11 @@ export function createCbd(configured: CbdConfig): Cbd {
               return fileEdits === undefined ? null : relocateRange(fileEdits, range)
             },
             due,
-            // A deleted spec, or a title missing from an edited one that ran.
+            // As `removed`, or a title missing from an edited spec that ran.
             (test) =>
-              test.file !== null &&
-              (!existsSync(test.file) || (changed.has(test.file) && ran.has(test.file))),
+              removed(test) ||
+              (test.file !== null && changed.has(test.file) && ran.has(test.file)),
+            removed,
           )
           incremental = {
             base,

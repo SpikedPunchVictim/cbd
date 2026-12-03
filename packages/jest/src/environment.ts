@@ -26,6 +26,17 @@ interface JestContextLike {
   testPath?: string
 }
 
+interface JestBlockLike extends JestTestLike {
+  type?: string
+  children?: JestBlockLike[]
+}
+
+function titlesIn(node: JestBlockLike): string[] {
+  if (node.children !== undefined) return node.children.flatMap(titlesIn)
+  const title = titleOf(node)
+  return title === null ? [] : [title]
+}
+
 /** `import()` that survives a CommonJS compile. */
 const importModule: (specifier: string) => Promise<unknown> = new Function(
   'specifier',
@@ -41,6 +52,7 @@ interface CoreAdapter {
     testStart(title: string, file: string | null): void
     testEnd(title: string, status: 'passed' | 'failed' | 'skipped'): void
     testAbandon(): void
+    declared(file: string, titles: string[]): void
     noteOpaque(reason: string): void
   }
   inProcessSource(): Promise<unknown>
@@ -134,9 +146,16 @@ class CbdEnvironment extends TestEnvironment {
     await super.teardown()
   }
 
-  override async handleTestEvent(event: { name: string; test?: JestTestLike }): Promise<void> {
+  override async handleTestEvent(
+    event: { name: string; test?: JestTestLike },
+    state?: { rootDescribeBlock?: JestBlockLike },
+  ): Promise<void> {
     const recorder = this.#recorder
     if (recorder === null) return
+    // Every test of the file is known by now, skipped and filtered ones included.
+    if (event.name === 'run_start' && this.#file !== null && state?.rootDescribeBlock) {
+      recorder.declared(this.#file, titlesIn(state.rootDescribeBlock))
+    }
     const test = event.test
     if (event.name === 'test_start') {
       // A statically skipped or todo test opens no window: there is nothing to

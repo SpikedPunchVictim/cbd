@@ -5,6 +5,11 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **A renamed or deleted test is no longer owed a run for ever.** `cbd-japa`, `cbd-vitest`,
+  `cbd-jest` and `cbd-mocha` now name every test each spec file declares, and a build that carries
+  forward drops an owed test its spec no longer declares. A test that only did not run stays owed.
+  `cbd-node-test` cannot list them: `cbd build --full` clears such an entry there.
+
 - **`--bail` can no longer drop tests from a map.** japa reports the tests it never ran as skipped,
   which a map leaves out; `cbd-japa` records them as failed, so they are selected until one runs.
   Jest and Vitest never start the files after a failing one, so a failing run under `--bail` now

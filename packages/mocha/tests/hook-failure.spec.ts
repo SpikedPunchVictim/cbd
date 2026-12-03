@@ -4,12 +4,13 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
+import { parseShard } from '@spikedpunch/cbd/adapter'
 import { createCbd, loadConfig, type Cbd } from '@spikedpunch/cbd'
 import { realpath } from '@spikedpunch/cbd/adapter'
 
@@ -24,7 +25,7 @@ const ADD = 'export function add(a, b) {\n  return a + b\n}\n'
 function recorded(
   spec: string,
   args: string[],
-  body: (cbd: () => Cbd, write: (path: string, content: string) => void) => void,
+  body: (cbd: () => Cbd, write: (path: string, content: string) => void, shard: string) => void,
 ): void {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-mocha-hook-')))
   const git = (...argv: string[]): string => execFileSync('git', argv, { cwd: root, encoding: 'utf8' })
@@ -70,7 +71,7 @@ function recorded(
 
     const cbd = (): Cbd => createCbd(loadConfig(root)?.config ?? { root })
     cbd().build()
-    body(cbd, write)
+    body(cbd, write, shard)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -108,6 +109,20 @@ test('skipped and filtered-out tests are not reported as cut off', () => {
       assert.equal(selection.mode, 'subset')
       assert.equal(selection.owed, undefined)
       assert.deepEqual(selected.map((entry) => entry.title).sort(), ['adds'])
+    },
+  )
+})
+
+test('the shard names every declared test, skipped and filtered-out ones included', () => {
+  recorded(
+    "it('kept', () => {})\nit.skip('static skip', () => {})\nit('left out', () => {})\n" +
+      "describe('group', () => {\n  it('inner', () => {})\n})\n",
+    ['--grep', 'kept'],
+    (_cbd, _write, shard) => {
+      const titles = parseShard(readFileSync(shard, 'utf8'), shard).flatMap((entry) =>
+        entry.type === 'declared' && entry.file.endsWith('db.spec.js') ? entry.titles : [],
+      )
+      assert.deepEqual(titles.sort(), ['group inner', 'kept', 'left out', 'static skip'])
     },
   )
 })

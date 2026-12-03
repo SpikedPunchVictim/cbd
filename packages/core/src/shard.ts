@@ -347,7 +347,18 @@ export interface ShardHealth {
   failedTakes?: number
 }
 
+/**
+ * Every test a spec file declares, skipped and filtered ones included. It lets a
+ * build tell a test that was renamed or deleted from one that did not run.
+ */
+export interface ShardDeclared {
+  type: 'declared'
+  file: string
+  titles: string[]
+}
+
 export type ShardRecord =
+  | ShardDeclared
   | ShardHeader
   | ShardScript
   | ShardFunction

@@ -27,6 +27,8 @@ test.group('each', (group) => {
 test('ok', () => {})
 `
 
+let declared: string[] = []
+
 /** Runs the spec recording, and returns every test record as `title status`. */
 function record(failSuite: boolean, spec = SPEC, args: string[] = []): string[] {
   const dir = mkdtempSync(join(packageRoot, 'cbd-japa-hook-'))
@@ -54,7 +56,9 @@ run()
     delete env.NODE_OPTIONS
     const result = spawnSync(process.execPath, ['run.js', ...args], { cwd: dir, env, encoding: 'utf8' })
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
-    return parseShard(readFileSync(shard, 'utf8'), shard)
+    const records = parseShard(readFileSync(shard, 'utf8'), shard)
+    declared = records.flatMap((entry) => (entry.type === 'declared' ? entry.titles : []))
+    return records
       .flatMap((entry) => (entry.type === 'test' ? [`${entry.title}: ${entry.status}`] : []))
       .sort()
   } finally {
@@ -64,6 +68,11 @@ run()
 
 test('tests cut off by a failing group setup are recorded as failed', () => {
   assert.deepEqual(record(false), ['first: failed', 'ok: passed', 'under each: failed'])
+})
+
+test('the shard names every declared test, skipped and cut off ones included', () => {
+  record(false)
+  assert.deepEqual(declared.sort(), ['first', 'later', 'ok', 'static skip', 'under each'])
 })
 
 test('tests cut off by a failing suite setup are recorded as failed', () => {

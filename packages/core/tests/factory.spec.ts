@@ -318,6 +318,35 @@ test.group('createCbd', () => {
     }
   })
 
+  test('an owed test is dropped when its spec no longer declares it, not when it did not run', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      const record = (titles: string[], declared: string[], failing?: string): string[] => {
+        const text = shardText(
+          commit,
+          titles.map((title) => ({ title, file: spec, touches: [ref(a, 'add@0', 1, 3)] })),
+        )
+        const lines = text.trimEnd().split('\n').map((line) => {
+          const record = JSON.parse(line) as { type: string; title?: string; status?: string }
+          if (record.type === 'test' && record.title === failing) record.status = 'failed'
+          return JSON.stringify(record)
+        })
+        lines.splice(1, 0, JSON.stringify({ type: 'declared', file: spec, titles: declared }))
+        writeShard(repo.root, 'run.ndjson', lines.join('\n') + '\n')
+        cbd.build({ incremental: true })
+        return (loadMap(repo.root, commit).map.nonGreen ?? []).map((entry) => entry.title)
+      }
+      writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'other', file: spec, touches: [] }]))
+      cbd.build()
+      assert.deepEqual(record(['other', 'old'], ['other', 'old'], 'old'), ['old'])
+      assert.deepEqual(record(['other'], ['other', 'old']), ['old'])
+      assert.deepEqual(record(['other', 'new'], ['other', 'new']), [])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('testFilePolicy "file" names a changed test file, and not a deleted one', () => {
     const { repo, spec, cleanup } = prepared()
     try {
