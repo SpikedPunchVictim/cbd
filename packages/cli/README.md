@@ -207,6 +207,11 @@ selected tests no command ran (`--format json` for a script). `--no-build` repor
 `begin --no-select` runs without narrowing; if a spec the earlier map knows records nothing, its
 tests are carried over, not dropped (`cbd build --full` starts clean). There is one session per checkout: `begin` replaces it.
 
+A test file added or moved since the earlier map, that no command loaded, is listed as `never run`.
+The map keeps it: every later selection with a change to answer runs it whole until it has run, and
+`--require-selected` fails `finish` for it. It is recognised by `select.testFiles` and by defining
+tests, so narrow `testFiles` if other files are listed.
+
 ### `cbd update`
 
 Keeps a map up to date without a full run. It is `begin`, one `run` per suite and `finish`, in one
@@ -227,7 +232,7 @@ Give every test file a suite. A glob is matched against a test file as the map n
 a suite run from compiled output is the output. `update` stops before running anything if:
 
 - the tree has uncommitted or untracked files;
-- the answer is "run all" and a test file in the map is in no suite;
+- the answer is "run all" and a test file the map knows is in no suite, including one that never ran;
 - none of the selected tests is in a suite.
 
 If only some selected tests are in no suite, they are listed as not run and stay owed.

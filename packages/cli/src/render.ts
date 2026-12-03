@@ -180,6 +180,9 @@ function varianceLines({ compared, links }: LinkVariance, root: string): string[
   ]
 }
 
+export const unrunLines = (result: BuildResult, root: string): string[] =>
+  (result.unrun ?? []).map((file) => `never run, selected whole until it does: ${shown(root, file)}`)
+
 export function buildLines(result: BuildResult, root: string): string[] {
   return [
     `map ${shown(root, result.path)}: ${plural(result.tests, 'test')}, ` +
@@ -194,6 +197,7 @@ export function buildLines(result: BuildResult, root: string): string[] {
             'exclude generated code.',
         ]),
     ...(result.variance === undefined ? [] : varianceLines(result.variance, root)),
+    ...unrunLines(result, root),
   ]
 }
 

@@ -46,6 +46,7 @@ import {
 } from './map.js'
 import {
   fileDefinesTests,
+  DEFAULT_TEST_FILES,
   isResolutionFile,
   select as selectCore,
   verify as verifyCore,
@@ -152,6 +153,11 @@ export interface BuildResult {
    * that ran them are marked `opaque`.
    */
   unseenCode?: string[]
+  /**
+   * Test files, absolute, that are new or were cut short and that nothing in this
+   * build ran. The map records them as unfinished: each is selected whole until it runs.
+   */
+  unrun?: string[]
   /** Present when asked for: see `BuildOptions.variance`. */
   variance?: LinkVariance
 }
@@ -1013,7 +1019,16 @@ export function createCbd(configured: CbdConfig): Cbd {
         ...map.load.map((entry) => entry[0]),
         ...map.tests.flatMap((entry) => entry.file ?? []),
       ])
-      const dirtied = uncommitted.filter((file) => inside(file, root) || executed.has(file))
+      // Read counts as much as run. Taken from the shards: the map drops what is
+      // outside the root.
+      const listed = new Set<string>()
+      for (const record of inputs.flatMap((input) => input.records)) {
+        if ('reads' in record) for (const path of record.reads ?? []) executed.add(path)
+        if ('dirReads' in record) for (const path of record.dirReads ?? []) listed.add(path)
+      }
+      const dirtied = uncommitted.filter(
+        (file) => inside(file, root) || executed.has(file) || listed.has(dirname(file)),
+      )
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied
       let out = map
@@ -1058,7 +1073,8 @@ export function createCbd(configured: CbdConfig): Cbd {
         const previous = nearestMapCommit(root, stateDir, mapsDir)
         if (previous !== undefined) {
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
-          carry = readMap(previous).map.tests.some(
+          const known = readMap(previous).map
+          carry = [...known.tests, ...(known.nonGreen ?? [])].some(
             (test) =>
               test.file !== null &&
               (!ran.has(test.file) || notRun(test.file, test.title)) &&
@@ -1143,6 +1159,48 @@ export function createCbd(configured: CbdConfig): Cbd {
           }
         }
       }
+      const since = options.base ?? nearestMapCommit(root, stateDir, mapsDir)
+      let unrun: string[] = []
+      if (options.full !== true && since !== undefined) {
+        const loaded = new Set<string>([
+          ...declared.keys(),
+          ...inputs.flatMap((input) =>
+            input.records.flatMap((record) =>
+              record.type === 'test' && record.file !== null ? [record.file] : [],
+            ),
+          ),
+          ...map.seen,
+          ...Object.keys(map.files),
+          ...map.load.map((entry) => entry[0]),
+        ])
+        // A compiled spec runs from build output git ignores, under the source's name.
+        const stem = (path: string): string => basename(path).replace(/\.[^.]+$/, '')
+        const built = new Set(
+          [...loaded].filter((file) => gitIgnores(root, file)).map((file) => stem(file)),
+        )
+        const patterns = config.select?.testFiles ?? DEFAULT_TEST_FILES
+        const isSpec = (path: string): boolean => {
+          if (matchesAnyGlob(path, patterns) === null) return false
+          if (config.select?.include?.(path) === false) return false
+          try {
+            return fileDefinesTests(readFileSync(path, 'utf8'))
+          } catch {
+            return false
+          }
+        }
+        const added = toAbsolute(changesSince({ root, since }))
+          .filter((change) => (change.status === 'A' || change.status === 'R') && isSpec(change.path))
+          .map((change) => change.path)
+        const owed = [...(readMap(since).map.unfinished ?? []), ...added].filter(
+          (file) => existsSync(file) && !loaded.has(file) && !built.has(stem(file)),
+        )
+        unrun = [...new Set(owed)].sort()
+        const unfinished = [
+          ...new Set([...(out.unfinished ?? []).filter((file) => existsSync(file)), ...unrun]),
+        ].sort()
+        delete out.unfinished
+        if (unfinished.length > 0) out.unfinished = unfinished
+      }
       if (config.requireClean === true && out.dirty === true) {
         const named = (out.dirtyFiles ?? []).map((file) => relative(root, file))
         throw new Error(
@@ -1157,6 +1215,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         commit,
         path: saved.path,
         bytes: saved.bytes,
+        ...(unrun.length === 0 ? {} : { unrun }),
         tests: out.tests.length,
         files: Object.keys(out.files).length,
         shards: out.shards,
@@ -1594,7 +1653,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         add('partial-paths', 'a change to any of these runs everything', map.partial)
       }
       if (map.unfinished !== undefined) {
-        add('unfinished-files', 'recorded only partway; each runs whole', map.unfinished)
+        add('unfinished-files', 'recorded only partway, or never run; each runs whole', map.unfinished)
       }
       if (map.nonGreen !== undefined) {
         add(

@@ -440,7 +440,12 @@ export function cutOffTest(title: string, file: string | null, ordinal = 0): Sha
  * A whole shard of cut-off tests, for a process that observes a run without
  * recording it (the parent of `node --test`).
  */
-export function writeCutOffShard(path: string, commit: string, tests: ShardTest[]): void {
+export function writeCutOffShard(
+  path: string,
+  commit: string,
+  tests: ShardTest[],
+  options: { incomplete?: boolean } = {},
+): void {
   const now = new Date().toISOString()
   const header: ShardHeader = {
     type: 'shard',
@@ -452,7 +457,8 @@ export function writeCutOffShard(path: string, commit: string, tests: ShardTest[
   const footer: ShardFooter = { type: 'end', tests: tests.length, finishedAt: now }
   const sink = new FileSink(path)
   sink.reset()
-  for (const record of [header, ...tests, footer]) sink.append(JSON.stringify(record))
+  const records = [header, ...tests, ...(options.incomplete === true ? [] : [footer])]
+  for (const record of records) sink.append(JSON.stringify(record))
 }
 
 /** The commit a shard's first line names, or `undefined` when it is not a shard header. */

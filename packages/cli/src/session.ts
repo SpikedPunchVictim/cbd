@@ -24,7 +24,7 @@ import { suiteLabel } from './args.js'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
 import { notRunLine, reconcile, recordedFailure, testName, unexplained, type NotRun, type TestName } from './reconcile.js'
-import { plural, shown } from './render.js'
+import { plural, shown, unrunLines } from './render.js'
 
 interface Session {
   id: string
@@ -271,11 +271,14 @@ export function finish(
     lines.push(
       `map ${shown(options.root, built.path)}: ${plural(built.tests, 'test')}, ` +
         `${plural(built.files, 'file')} from ${plural(built.shards.length, 'shard')}`,
+      ...unrunLines(built, options.root),
     )
   }
   if (runs.length === 0) lines.push('nothing to build: 0 tests were selected')
   if (options.build) rmSync(sessionDir(options), { recursive: true, force: true })
-  const short = options.requireSelected === true && unexplained(notRun).length > 0
+  const short =
+    options.requireSelected === true &&
+    (unexplained(notRun).length > 0 || result.built?.unrun !== undefined)
   return { code: failedRun || short ? EXIT.error : EXIT.ok, result, lines }
 }
 
@@ -342,9 +345,12 @@ export function update(
     // A suite left out here would be carried to the new commit without being owed,
     // and nothing would select its tests for this change again.
     const base = nearestMapCommit(root, stateDir, config.mapsDir)
-    const known =
-      base === undefined ? [] : loadMap(root, base, stateDir, config.mapsDir).map.tests
-    const uncovered = [...new Set(known.map((test) => test.file))].filter(
+    const map = base === undefined ? undefined : loadMap(root, base, stateDir, config.mapsDir).map
+    const known = [
+      ...[...(map?.tests ?? []), ...(map?.nonGreen ?? [])].map((test) => test.file),
+      ...(map?.unfinished ?? []),
+    ]
+    const uncovered = [...new Set(known)].filter(
       (file): file is string => file !== null && existsSync(file) && !claimed(file),
     )
     if (uncovered.length > 0) {

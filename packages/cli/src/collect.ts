@@ -51,7 +51,7 @@ import {
 import { notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
 import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
-import { plural, shown } from './render.js'
+import { plural, shown, unrunLines } from './render.js'
 import { UsageError } from './args.js'
 
 export interface CollectOptions {
@@ -250,6 +250,7 @@ function buildAfterRun(
       `map ${shown(options.root, built.path)}: ${plural(built.tests, 'test')}, ` +
         `${plural(built.files, 'file')} from ${plural(built.shards.length, 'shard')}`,
     )
+    for (const line of unrunLines(built, options.root)) out(line)
     return null
   } catch (error) {
     const map = mapPath(options.root, options.commit, stateDir, options.config.mapsDir)

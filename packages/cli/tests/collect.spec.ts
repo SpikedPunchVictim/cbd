@@ -1401,6 +1401,31 @@ test.group('cbd update', () => {
     }
   })
 
+  test('a new spec no command ran is reported, stays selected, and has to be in a suite', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root } = fixture
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('tests/new.spec.ts', "test('new', () => {})\n")
+      repo.commit('add a spec')
+      const done = update(fixture, [...suites, '--require-selected'])
+      assert.equal(done.code, EXIT.error)
+      assert.match(done.out.join('\n'), /never run, selected whole until it does: tests\/new\.spec\.ts/)
+      // Any change in scope selects it, though nothing links it to the change.
+      swap(fixture)
+      const selected = invoke(root, 'select', '--format', 'json').out.join('\n')
+      assert.match(selected, /"unfinished"/)
+
+      repo.write('src/new.ts', 'export const added = 1\n')
+      repo.commit('unmapped')
+      const refused = update(fixture, ['--suite', 'one=tests/a.spec.ts'])
+      assert.equal(refused.code, EXIT.error)
+      assert.match(refused.err.join('\n'), /in no suite: tests\/new\.spec\.ts/)
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
   test('refuses before running: a dirty tree, tests in no suite, a command without {suite}', () => {
     const fixture = prepared()
     try {

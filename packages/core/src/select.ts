@@ -319,7 +319,7 @@ export interface EmitCheckEntry {
   typescript: string
 }
 
-const DEFAULT_TEST_FILES = [
+export const DEFAULT_TEST_FILES = [
   '**/*.spec.*',
   '**/*.test.*',
   '**/__tests__/**',

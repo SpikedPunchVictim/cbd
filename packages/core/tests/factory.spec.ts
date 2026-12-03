@@ -21,7 +21,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
-import { createCbd, nearestMapCommit } from '../src/factory.js'
+import { createCbd, nearestMapCommit, type BuildResult } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
 import type { Selection } from '../src/select.js'
@@ -367,6 +367,96 @@ test.group('createCbd', () => {
       assert.deepEqual(record(['other', 'new'], ['other', 'new']), [])
     } finally {
       cleanup()
+    }
+  })
+
+  test('a new test file that no run loaded is owed whole; helpers and run files are not', () => {
+    const { repo, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+      const root = realpath(repo.root)
+      const body = "test('x', () => {})\n"
+      repo.write('.gitignore', 'out/\n.cbd/\n')
+      repo.write('tests/new.spec.ts', body)
+      repo.write('tests/ran.spec.ts', body)
+      repo.write('tests/built.spec.ts', body)
+      repo.write('tests/helper.ts', 'export const one = 1\n')
+      const next = repo.commit('more')
+      repo.write('out/tests/built.spec.js', body)
+      const run = (files: string[], at = next): BuildResult => {
+        writeShard(
+          repo.root,
+          'run.ndjson',
+          shardText(at, files.map((file) => ({ title: 'x', file, touches: [] }))),
+        )
+        return cbd.build()
+      }
+      const owed = join(root, 'tests/new.spec.ts')
+      const result = run([spec, join(root, 'tests/ran.spec.ts'), join(root, 'out/tests/built.spec.js')])
+      assert.deepEqual(result.unrun, [owed])
+      assert.deepEqual(loadMap(repo.root, next).map.unfinished, [owed])
+
+      // Still owed after a later build that did not run it, gone once it has.
+      assert.deepEqual(run([spec]).unrun, [owed])
+      assert.equal(run([spec, owed]).unrun, undefined)
+      assert.equal(loadMap(repo.root, next).map.unfinished, undefined)
+
+      // A moved spec is as new as an added one: its old path is gone from the map.
+      repo.git(['mv', 'tests/new.spec.ts', 'tests/moved.spec.ts'])
+      const moved = repo.commit('move')
+      assert.deepEqual(run([spec], moved).unrun, [join(root, 'tests/moved.spec.ts')])
+      assert.ok(commit)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a test that never passed is not forgotten by a build that leaves its spec out', () => {
+    const { repo, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      const bad = join(realpath(repo.root), 'tests/bad.spec.ts')
+      repo.write('tests/bad.spec.ts', "test('bad', () => {})\n")
+      const failing = shardText(commit, [{ title: 'bad', file: bad, touches: [] }]).replace(
+        '"status":"passed"',
+        '"status":"failed"',
+      )
+      writeShard(repo.root, 'bad.ndjson', failing)
+      cbd.build({ includeNonGreen: false })
+      assert.deepEqual(loadMap(repo.root, commit).map.nonGreen?.map((t) => t.title), ['bad'])
+      rmSync(join(repo.root, '.cbd/shards/bad.ndjson'))
+      writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [] }]))
+      cbd.build()
+      assert.ok(loadMap(repo.root, commit).map.nonGreen?.some((t) => t.title === 'bad'))
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('an uncommitted file outside the root that a test only read makes the map dirty', () => {
+    const repo = tempRepo()
+    try {
+      const top = realpath(repo.root)
+      const root = join(top, 'pkg')
+      const spec = join(root, 'tests/a.spec.ts')
+      const data = join(top, 'lib/data.json')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('pkg/tests/a.spec.ts', "test('reads', () => {})\n")
+      repo.write('lib/data.json', '{}\n')
+      repo.write('lib/other.json', '{}\n')
+      const commit = repo.commit('base')
+      writeShard(root, 'run.ndjson', shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [data] }]))
+      const dirty = (): boolean | undefined => {
+        createCbd({ root }).build()
+        return loadMap(root, commit).map.dirty
+      }
+      repo.write('lib/other.json', '[]\n')
+      assert.equal(dirty(), false)
+      repo.write('lib/data.json', '[]\n')
+      assert.equal(dirty(), true)
+    } finally {
+      repo.cleanup()
     }
   })
 

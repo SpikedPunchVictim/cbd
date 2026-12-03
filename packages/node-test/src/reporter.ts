@@ -61,8 +61,12 @@ function ranATest(event: TestEvent): boolean {
   if (event.type !== 'test:pass' && event.type !== 'test:fail') return false
   const { name, file, skip, todo, details } = event.data
   if (details?.type === 'suite' || skip || todo) return false
-  return file === undefined || !(file === name || file.endsWith(`/${name}`) || file.endsWith(`\\${name}`))
+  return !isFileEntry(name, file)
 }
+
+/** The runner's own entry for a test file, named by the file's path. */
+const isFileEntry = (name: string, file: string | undefined): boolean =>
+  file !== undefined && (file === name || file.endsWith(`/${name}`) || file.endsWith(`\\${name}`))
 
 /** A finished test, named as the register module names it. */
 interface Verdict {
@@ -107,10 +111,21 @@ export default async function* reporter(source: AsyncIterable<TestEvent>): Async
   const open = new Map<string, string[]>()
   const suites = new Set<string>()
   const verdicts: Verdict[] = []
+  /** Files that failed outside their tests: what they never declared is unknown. */
+  const broken = new Set<string>()
   for await (const event of source) {
     if (ranATest(event)) ran = true
     const { name, nesting = 0, file, skip, todo, details } = event.data ?? {}
     if (file === undefined) continue
+    // A failing test reports itself only. An entry for the file means it threw while
+    // loading, crashed or exited non-zero.
+    if (
+      event.type === 'test:fail' &&
+      isFileEntry(name, file) &&
+      details?.error?.failureType === 'testCodeFailure'
+    ) {
+      broken.add(file)
+    }
     const names = open.get(file) ?? []
     open.set(file, names)
     if (event.type === 'test:start') {
@@ -130,8 +145,13 @@ export default async function* reporter(source: AsyncIterable<TestEvent>): Async
   if (base !== undefined && base !== '') {
     const shard = shardPathFor(base, 'node-test-runner')
     const cut = cutOffTests(verdicts, suites)
-    if (cut.length > 0) writeCutOffShard(shard, process.env.CBD_COMMIT || 'unknown', cut)
-    else rmSync(shard, { force: true })
+    const incomplete = broken.size > 0
+    if (cut.length > 0 || incomplete) {
+      writeCutOffShard(shard, process.env.CBD_COMMIT || 'unknown', cut, { incomplete })
+    } else rmSync(shard, { force: true })
+    for (const file of broken) {
+      yield `cbd: ${file} failed outside its tests, so this recording is incomplete.\n`
+    }
   }
   if (process.env.CBD_SELECTION !== undefined && !ran) {
     yield `${SELECTION_RAN_NOTHING}\n`

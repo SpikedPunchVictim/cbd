@@ -13,6 +13,14 @@ until a tag is pushed and the publish workflow runs.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
+- A test file added or moved since the earlier map, that no command loaded, was left out of the new
+  map and **missed** from then on: a suite missing from the commands, or a command cut short after a
+  failing test. The build now says `never run` and selects the file whole until it runs.
+- A test that had never passed was forgotten when a build left its spec file out.
+- A map recorded with uncommitted data outside the project root, read but not run, was not marked
+  dirty.
+- `node:test`: a spec that threw partway through loading, after some tests had run, was recorded as
+  complete, so the tests after the throw were never selected. The recording is now incomplete.
 - `verify`, and the failures `collect` and `finish` list, counted a service's records as tests of
   their own.
 - A service process that died with nothing left to recover was counted as a lost window at every

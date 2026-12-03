@@ -30,10 +30,10 @@ describe('each', () => {
 test('ok', () => {})
 `
 
-function record(withReporter: boolean): { records: string[]; owed: string[]; stderr: string } {
+function record(withReporter: boolean, spec = SPEC): { records: string[]; owed: string[]; stderr: string } {
   const dir = realpath(mkdtempSync(join(tmpdir(), 'cbd-node-test-hook-')))
   try {
-    writeFileSync(join(dir, 'a.test.mjs'), SPEC)
+    writeFileSync(join(dir, 'a.test.mjs'), spec)
     const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'hook' }
     delete env.CBD_SELECTION
     delete env.CBD_SOCKET_DIR
@@ -84,4 +84,15 @@ test('a recording without the reporter records nothing and says why', () => {
   const { records, stderr } = record(false)
   assert.deepEqual(records, [])
   assert.match(stderr, /recording needs the CBD reporter/)
+})
+
+// The tests before the throw ran and passed; the ones after it were never declared.
+test('a spec that throws partway through loading leaves the recording incomplete', () => {
+  const spec = `import test from 'node:test'
+test('old', () => {})
+await new Promise((resolve) => setTimeout(resolve, 20))
+throw new Error('mid-load')
+test('new', () => {})
+`
+  assert.throws(() => record(true, spec), /no end record/)
 })
