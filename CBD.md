@@ -783,6 +783,7 @@ source changes.
 | a change matches an `alwaysSelect` entry's `when`, or the entry has no `when` | the named tests are added, with reason `always`; an entry the map cannot resolve forces `mode: all` and warns |
 | a changed file is outside `include` and no rule claims it | ignored, and named in `selection.ignored` |
 | the map is `dirty` or older than `maxAgeCommits` | the selection carries a warning; `--strict` makes it `mode: all` |
+| the map is `maxUpdates` or more partial updates from a full build, or the last full build is more than `maxFullAgeCommits` commits old | `mode: all`, reason `chain-expired`, with or without `strict`. A carried map records `carried.depth`, `fullBase` and `fullBuiltAt`; "full" means every test of the base ran again (or no longer exists), not how the build was invoked. A chain without these facts is past any limit |
 
 A **pure insertion** has no old-side line range — git writes it as `@@ -N,0 +M,K @@` — so it cannot
 be a hunk at all. It is carried separately as an insertion point: content inserted strictly inside a
@@ -1094,7 +1095,7 @@ export type Reason =
   | { kind: 'read'; file: string; tests: number[] }
   | { kind: 'resolution'; file: string; tests: number[] }
   | { kind: 'always'; tests: number[] }
-  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
+  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'chain-expired' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
 ```
 
 ### 8.5 Other queries

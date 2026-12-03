@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
+import { loadConfig } from '../src/config.js'
 import { createCbd } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
@@ -237,6 +238,81 @@ test.group('createCbd', () => {
         type: 'shard', version: SHARD_VERSION, commit: result.commit, pid: 1, startedAt: 'T0',
       })}\n`)
       assert.throws(() => cbd.build(), /no end record/)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a partial build at a mapped commit keeps the tests that did not run', () => {
+    for (const options of [{}, { incremental: true }]) {
+      const { repo, a, spec, commit, cleanup } = prepared()
+      try {
+        const cbd = createCbd({ root: repo.root })
+        cbd.build()
+        writeShard(
+          repo.root,
+          'run.ndjson',
+          shardText(commit, [{ title: 'adds', file: join(dirname(spec), 'other.spec.ts'), touches: [ref(a, 'add@0', 1, 3)] }]),
+        )
+        cbd.build(options)
+        const titles = loadMap(repo.root, commit).map.tests.map((entry) => entry.title).sort()
+        assert.deepEqual(titles, ['adds', 'adds', 'reads'])
+      } finally {
+        cleanup()
+      }
+    }
+  })
+
+  test('a chain of partial maps records its last full build, and expires', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+      const full = loadMap(repo.root, commit).map
+      assert.equal(full.carried, undefined)
+      const record = (...titles: string[]): void => {
+        writeShard(
+          repo.root,
+          'run.ndjson',
+          shardText(commit, titles.map((title) => ({ title, file: spec, touches: [ref(a, 'add@0', 1, 3)] }))),
+        )
+        cbd.build({ incremental: true })
+      }
+      const chain = (): unknown[] => {
+        const carried = loadMap(repo.root, commit).map.carried!
+        return [carried.depth, carried.fullBase, carried.fullBuiltAt]
+      }
+      const limited = createCbd({ root: repo.root, select: { maxUpdates: 2 } })
+
+      record('adds')
+      assert.deepEqual(chain(), [1, commit, full.builtAt])
+      assert.equal(limited.select().selection.mode, 'subset')
+
+      record('adds')
+      assert.deepEqual(chain(), [2, commit, full.builtAt])
+      assert.deepEqual(limited.select().selection.reasons, [{ kind: 'all', why: 'chain-expired' }])
+
+      // Every test ran again, so nothing in the map is older than this run, whatever
+      // flag the build was given.
+      record('adds', 'reads')
+      assert.equal(loadMap(repo.root, commit).map.carried!.depth, 0)
+      assert.equal(limited.select().selection.mode, 'subset')
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a map expires when its last full build is too many commits old', () => {
+    const { repo, cleanup } = prepared()
+    try {
+      createCbd({ root: repo.root }).build()
+      const limited = createCbd({ root: repo.root, select: { maxFullAgeCommits: 1 } })
+      repo.write('notes.md', 'one\n')
+      repo.commit('one')
+      assert.equal(limited.select().selection.reasons.some((r) => r.kind === 'all' && r.why === 'chain-expired'), false)
+      repo.write('notes.md', 'two\n')
+      repo.commit('two')
+      assert.equal(limited.select().selection.reasons.some((r) => r.kind === 'all' && r.why === 'chain-expired'), true)
     } finally {
       cleanup()
     }
@@ -1298,5 +1374,18 @@ test('stats survives a map with more functions than the argument limit', () => {
     assert.equal(stats.functionsPerFile.max, 130_000)
   } finally {
     repo.cleanup()
+  }
+})
+
+test('a chain limit must be a whole number, and maxUpdates at least 1', () => {
+  const { repo, cleanup } = prepared()
+  try {
+    repo.write('cbd.config.json', '{ "maxUpdates": 0 }')
+    assert.throws(() => loadConfig(repo.root), /maxUpdates" must be an integer of at least 1/)
+    repo.write('cbd.config.json', '{ "maxUpdates": 2, "maxFullAgeCommits": 0 }')
+    const select = loadConfig(repo.root)!.config.select!
+    assert.deepEqual([select.maxUpdates, select.maxFullAgeCommits], [2, 0])
+  } finally {
+    cleanup()
   }
 })

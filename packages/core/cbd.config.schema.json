@@ -117,6 +117,16 @@
       "minimum": 0,
       "description": "Warn when the map is this many commits behind HEAD. With strict: true, a stale map forces mode: all."
     },
+    "maxUpdates": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Run everything once this many partial map updates separate the map from a build that ran every test."
+    },
+    "maxFullAgeCommits": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Run everything once the last build that ran every test is more than this many commits old."
+    },
     "strict": {
       "type": "boolean",
       "default": false,

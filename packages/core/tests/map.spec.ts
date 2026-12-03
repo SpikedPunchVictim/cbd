@@ -619,7 +619,13 @@ test('carryMap carries untouched tests and marks what it could not', () => {
 
   const carried = carryMap(base, next, new Set([A]))
   assert.deepEqual(carried.tests.map((test) => test.title), ['adds', 'other'])
-  assert.deepEqual(carried.carried, { base: 'c0ffee', tests: 1 })
+  assert.deepEqual(carried.carried, {
+    base: 'c0ffee',
+    tests: 1,
+    depth: 1,
+    fullBase: 'c0ffee',
+    fullBuiltAt: 'T1',
+  })
   // The dropped test's evidence is poisoned, not guessed at: the file it used,
   // the data it read, and the spec it lived in.
   assert.deepEqual(carried.partial, [A, DATA, '/repo/tests/a.spec.ts'].sort())

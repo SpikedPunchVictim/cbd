@@ -94,6 +94,20 @@ export interface ImportReads {
   dirReads: string[]
 }
 
+export interface Carried {
+  base: string
+  tests: number
+  /**
+   * Partial updates since every test last ran in one build; 0 when this one ran
+   * them all. Absent, with the two below, on a chain that began before they were
+   * recorded.
+   */
+  depth?: number
+  /** Commit and build time of the last build that ran every test. */
+  fullBase?: string
+  fullBuiltAt?: string
+}
+
 export interface CoverageMap {
   version: number
   commit: string
@@ -166,7 +180,7 @@ export interface CoverageMap {
    */
   unhealthy?: string[]
   /** Present on a map assembled by `carryMap`: what it was carried from. */
-  carried?: { base: string; tests: number }
+  carried?: Carried
   /** Executed before the first test. Reaching it means the module was imported. */
   load: TouchRef[]
   /** Executed outside any window. Unattributable, so it reaches every test. */
@@ -878,6 +892,8 @@ export function carryMap(
     range: { start: number; end: number },
   ) => { start: number; end: number } | null,
   due: ReadonlySet<number> = new Set(),
+  /** A test that no longer exists, so a run without it still ran everything. */
+  gone: (test: { file: string | null }) => boolean = () => false,
 ): CoverageMap {
   const keyOf = (test: TestEntry): string =>
     `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
@@ -908,6 +924,20 @@ export function carryMap(
     if (test === undefined) continue
     if (test.file !== null && changed.has(test.file) && ranFiles.has(test.file)) continue
     owe(test)
+  }
+  // Decided by what ran, not by how the build was asked for: a run of every test
+  // leaves nothing older than itself, whatever was carried in.
+  const chainOf = (): Partial<Carried> => {
+    const every = [...base.tests, ...(base.nonGreen ?? [])]
+    if (every.every((test) => nextKeys.has(identity(test)) || gone(test))) {
+      return { depth: 0, fullBase: next.commit, fullBuiltAt: next.builtAt }
+    }
+    if (base.carried === undefined) {
+      return { depth: 1, fullBase: base.commit, fullBuiltAt: base.builtAt }
+    }
+    const { depth, fullBase, fullBuiltAt } = base.carried
+    if (depth === undefined || fullBase === undefined || fullBuiltAt === undefined) return {}
+    return { depth: depth + 1, fullBase, fullBuiltAt }
   }
   const stillOwed = [...(next.nonGreen ?? []), ...owed.values()].sort(
     (a, b) => a.title.localeCompare(b.title) || (a.file ?? '').localeCompare(b.file ?? ''),
@@ -1212,7 +1242,7 @@ export function carryMap(
     shards: [...next.shards, `carried:${base.commit}`],
     ...(partial.size === 0 ? {} : { partial: [...partial].sort() }),
     ...(unhealthy.length === 0 ? {} : { unhealthy }),
-    carried: { base: base.commit, tests: carried.length },
+    carried: { base: base.commit, tests: carried.length, ...chainOf() },
   }
 }
 

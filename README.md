@@ -303,6 +303,7 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `testFiles` | Globs that identify test files. |
 | `testFilePolicy` | `"known"` (default) selects the tests the map knows a changed test file defines and warns; `"all"` forces the suite. |
 | `maxAgeCommits` | How old a map may be before it is stale. Default 50. |
+| `maxUpdates` / `maxFullAgeCommits` | Limits on a map kept current by partial runs: past this many partial updates, or this many commits since every test last ran in one build, the answer is `all` (reason `chain-expired`). Off by default. |
 | `strict` | `true` makes a stale or dirty map force a full run instead of warning. |
 | `stateDir` | Where shards and maps live. Default `.cbd`. |
 | `mapsDir` | Where per-commit maps live, instead of `<stateDir>/maps`. An absolute path (for example the git common directory) lets worktrees and review sandboxes share one set. It must not be the repository root or a parent of it. `CBD_MAPS_DIR` overrides it for one process; the environment wins over the file. |

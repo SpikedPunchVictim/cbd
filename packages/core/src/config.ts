@@ -59,6 +59,8 @@ export interface CbdConfigFile {
   betweenPolicy?: 'all' | 'ignore'
   testFiles?: string[]
   maxAgeCommits?: number
+  maxUpdates?: number
+  maxFullAgeCommits?: number
   strict?: boolean
   stateDir?: string
   /** Directory holding per-commit maps; absolute paths let worktrees share one set. */
@@ -91,6 +93,8 @@ const KEYS = new Set([
   'testFiles',
   'testFilePolicy',
   'maxAgeCommits',
+  'maxUpdates',
+  'maxFullAgeCommits',
   'strict',
   'stateDir',
   'mapsDir',
@@ -285,6 +289,14 @@ function checkScalars(file: Record<string, unknown>, path: string): void {
       throw new Error(`cbd: ${path} "maxAgeCommits" must be a non-negative integer`)
     }
   }
+  // `maxUpdates: 0` would expire even a map every test just ran for.
+  for (const [key, min] of [['maxUpdates', 1], ['maxFullAgeCommits', 0]] as const) {
+    const value = file[key]
+    if (value === undefined) continue
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
+      throw new Error(`cbd: ${path} "${key}" must be an integer of at least ${String(min)}`)
+    }
+  }
   if (file.strict !== undefined && typeof file.strict !== 'boolean') {
     throw new Error(`cbd: ${path} "strict" must be a boolean`)
   }
@@ -469,6 +481,10 @@ function selectFrom(file: Record<string, unknown>, root: string, path: string): 
   if (unknownPolicy !== undefined) select.unknownPolicy = unknownPolicy
   if (betweenPolicy !== undefined) select.betweenPolicy = betweenPolicy
   if (file.maxAgeCommits !== undefined) select.maxAgeCommits = file.maxAgeCommits as number
+  if (file.maxUpdates !== undefined) select.maxUpdates = file.maxUpdates as number
+  if (file.maxFullAgeCommits !== undefined) {
+    select.maxFullAgeCommits = file.maxFullAgeCommits as number
+  }
   if (file.strict !== undefined) select.strict = file.strict as boolean
   return select
 }

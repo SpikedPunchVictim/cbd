@@ -62,6 +62,7 @@ export {
   testsForLine,
   testsListing,
   testsReading,
+  type Carried,
   type CoverageMap,
   type FunctionEntry,
   type LoadedMap,

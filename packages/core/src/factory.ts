@@ -385,6 +385,15 @@ export interface Cbd {
   verify(selection: Selection, changes: Change[], outcomes: GroundTruth): Verification
 }
 
+function hasCommit(root: string, commit: string): boolean {
+  try {
+    git(root, ['cat-file', '-e', `${commit}^{commit}`])
+    return true
+  } catch {
+    return false
+  }
+}
+
 function git(root: string, args: string[]): string {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
 }
@@ -875,7 +884,8 @@ export function createCbd(configured: CbdConfig): Cbd {
       // reported nothing.
       let carry = options.incremental === true
       if (!carry && options.full !== true) {
-        const previous = nearestMapCommit(root, stateDir, mapsDir, commit)
+        // The commit's own map counts: a second, narrower run must not replace it.
+        const previous = nearestMapCommit(root, stateDir, mapsDir)
         if (previous !== undefined) {
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
           carry = readMap(previous).map.tests.some(
@@ -884,9 +894,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         }
       }
       if (carry) {
-        const base =
-          options.base ??
-          nearestMapCommit(root, stateDir, mapsDir, commit)
+        const base = options.base ?? nearestMapCommit(root, stateDir, mapsDir)
         // `base === commit` is a narrowed re-record of a commit that already has a
         // map: the earlier map is read before the save replaces it, and the diff
         // against the worktree says which of its tests the edits invalidated.
@@ -910,6 +918,7 @@ export function createCbd(configured: CbdConfig): Cbd {
           }
           // What the run was due to execute, by the same rules `select` applies.
           const { selection } = cbd.select({ commit: base })
+          const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
           const due = new Set(
             selection.mode === 'all' ? earlier.map.tests.keys() : selection.tests,
           )
@@ -922,6 +931,10 @@ export function createCbd(configured: CbdConfig): Cbd {
               return fileEdits === undefined ? null : relocateRange(fileEdits, range)
             },
             due,
+            // A deleted spec, or a title missing from an edited one that ran.
+            (test) =>
+              test.file !== null &&
+              (!existsSync(test.file) || (changed.has(test.file) && ran.has(test.file))),
           )
           incremental = {
             base,
@@ -1092,6 +1105,17 @@ export function createCbd(configured: CbdConfig): Cbd {
       const moduleScopeUnchanged = emitChecked.files
 
       const info = summarize(loaded)
+      // Only asked when a limit needs it. A full build commit this repository does
+      // not have cannot be counted from, which leaves the distance unknown.
+      const fullBase = loaded.map.carried?.fullBase
+      const fullDistance =
+        config.select?.maxFullAgeCommits === undefined
+          ? undefined
+          : loaded.map.carried === undefined
+            ? info.distance
+            : fullBase !== undefined && hasCommit(root, fullBase)
+              ? commitsSince(root, fullBase)
+              : undefined
       const base = selectCore(loaded.map, changes, {
         ...config.select,
         definesTests,
@@ -1104,6 +1128,7 @@ export function createCbd(configured: CbdConfig): Cbd {
       }, {
         commit: info.commit,
         distance: info.distance,
+        ...(fullDistance === undefined ? {} : { fullDistance }),
         dirty: info.dirty,
         builtAt: info.builtAt,
       })

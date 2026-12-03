@@ -47,6 +47,7 @@ export type AllWhy =
   | 'resolution'
   | 'partial'
   | 'unhealthy'
+  | 'chain-expired'
 
 export type Reason =
   | { kind: 'function'; file: string; fn: string; tests: number[] }
@@ -89,6 +90,8 @@ export interface MapInfo {
   distance: number
   dirty: boolean
   builtAt: string
+  /** Commits since the last build that ran every test; absent when unknown. */
+  fullDistance?: number
 }
 
 /** Extensions of files that execute code, so coverage should have seen them. */
@@ -158,6 +161,10 @@ export interface SelectConfig {
   /** Make a stale or dirty map force `mode: all` rather than merely warn. */
   strict?: boolean
   maxAgeCommits?: number
+  /** Answer `all` once this many partial updates separate the map from a full build. */
+  maxUpdates?: number
+  /** Answer `all` once the last full build is more than this many commits old. */
+  maxFullAgeCommits?: number
   /** Tests every matching subset must also run, for oracles that read sources as text. */
   alwaysSelect?: AlwaysSelectEntry[]
   /**
@@ -1142,6 +1149,7 @@ export function select(
     // passes only the changes must not be told it was clean.
     dirty: mapInfo?.dirty ?? map.dirty === true,
     builtAt: mapInfo?.builtAt ?? map.builtAt,
+    ...(mapInfo?.fullDistance === undefined ? {} : { fullDistance: mapInfo.fullDistance }),
   }
   if (info.dirty) warnings.push('the map was built from a dirty tree')
   if (config.maxAgeCommits !== undefined && info.distance > config.maxAgeCommits) {
@@ -1150,6 +1158,32 @@ export function select(
     )
   }
   if (config.strict === true && warnings.length > 0) forceAll('stale-map')
+  // Limits on a chain of partial maps. Unlike staleness they force without
+  // `strict`: the full run that answers `all` is what renews the chain. A chain
+  // that predates the facts is past any limit.
+  const expired: string[] = []
+  if (config.maxUpdates !== undefined && map.carried !== undefined) {
+    const { depth } = map.carried
+    if (depth === undefined || depth >= config.maxUpdates) {
+      expired.push(
+        `the map is ${depth === undefined ? 'an unknown number of' : String(depth)} partial ` +
+          `updates from a full build (maxUpdates ${String(config.maxUpdates)})`,
+      )
+    }
+  }
+  if (config.maxFullAgeCommits !== undefined) {
+    const age = mapInfo?.fullDistance ?? (map.carried === undefined ? info.distance : undefined)
+    if (age === undefined || age > config.maxFullAgeCommits) {
+      expired.push(
+        `the last full build is ${age === undefined ? 'an unknown number of' : String(age)} ` +
+          `commits old (maxFullAgeCommits ${String(config.maxFullAgeCommits)})`,
+      )
+    }
+  }
+  if (expired.length > 0) {
+    warnings.push(...expired)
+    forceAll('chain-expired')
+  }
 
   return {
     mode: forced ? 'all' : 'subset',

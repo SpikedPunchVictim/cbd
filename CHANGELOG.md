@@ -24,6 +24,9 @@ until a tag is pushed and the publish workflow runs.
   nearest map knows is still on disk and reported nothing, the build is incremental. `--full` (the
   library's `full`) builds from the shards alone, and `collect --no-select` does so. A run that
   filtered tests inside a spec is not detected; pass `--incremental` for it.
+- **A second build at a commit keeps what the first recorded.** `build` skipped the commit's own map
+  when choosing what to carry from, so a narrower run at an already-mapped commit replaced it with only
+  the tests that ran, and the rest were no longer selected by anything.
 
 - **Tests cut off by a failing hook are no longer lost.** A failing `before`/`beforeAll`/`setup`
   drops tests without a test event, so they were absent from the map and no later change selected
@@ -54,6 +57,11 @@ until a tag is pushed and the publish workflow runs.
   `fs`, which the read tracker watches, so in a one-process runner every imported source was a
   dependency of every test and any edit selected the whole suite. Loads of JavaScript and TypeScript
   by Node's module loader are skipped; imported JSON and reads by test or source code still count.
+
+- **A chain of partial maps can expire.** A carried map records how many partial updates separate it
+  from a build that ran every test, and that build's commit and time. `maxUpdates` and
+  `maxFullAgeCommits` answer `all` (reason `chain-expired`) past a limit, so the next run renews the
+  map. `maxAgeCommits` could not do this: a map updated often never looked old.
 
 ## 0.2.0 — 2026-11-20
 
