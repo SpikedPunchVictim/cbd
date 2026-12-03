@@ -78,8 +78,9 @@ export default defineConfig({
   3 uses the suite chain.
 - A failed test's window does not enter the map.
 - Vitest marks `.skip`, a filtered-out test and a neighbour of `.only` alike, so the adapter does not
-  say which tests the file itself skips. A partial update over a file with skipped tests therefore
-  does not count as a full recording for `maxUpdates`.
+  say which tests the file itself skips. A build therefore carries any of them the earlier map holds,
+  as a `-t` run needs, and one over a file with skipped tests does not count as a full recording for
+  `maxUpdates`. `cbd build --full` drops them.
 - Disable Vitest's own `@vitest/coverage-v8` during a collection: two coverage sessions on one isolate
   interfere.
 - A separately started service is **not collected yet** by this adapter. If `CBD_SOCKET_DIR` is set it

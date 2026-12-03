@@ -1045,6 +1045,14 @@ export function createCbd(configured: CbdConfig): Cbd {
         declared.get(file)?.has(title) === true &&
         !off.has(key(file, title)) &&
         !reported.has(key(file, title))
+      /**
+       * Declared, not skipped by its file, and not run. Wider than `leftOut`: an `idle`
+       * test may have been filtered out, as `vitest -t` and `.only` report one.
+       */
+      const notRun = (file: string, title: string): boolean =>
+        declared.get(file)?.has(title) === true &&
+        !fileSkips.has(key(file, title)) &&
+        !reported.has(key(file, title))
       let carry = options.incremental === true
       if (!carry && options.full !== true) {
         // The commit's own map counts: a second, narrower run must not replace it.
@@ -1054,7 +1062,7 @@ export function createCbd(configured: CbdConfig): Cbd {
           carry = readMap(previous).map.tests.some(
             (test) =>
               test.file !== null &&
-              (!ran.has(test.file) || leftOut(test.file, test.title)) &&
+              (!ran.has(test.file) || notRun(test.file, test.title)) &&
               existsSync(test.file),
           )
         }

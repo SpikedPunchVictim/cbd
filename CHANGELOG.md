@@ -40,6 +40,8 @@ until a tag is pushed and the publish workflow runs.
 - Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
   read as deleted.
 
+- A plain `cbd build` of a run filtered with `vitest -t` or `.only` keeps the filtered-out tests.
+
 - A Jest spec file that fails to load leaves its shard incomplete, so the build refuses it, as under
   Vitest and `node:test`.
 

@@ -382,7 +382,7 @@ test.group('createCbd', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
       const cbd = createCbd({ root: repo.root })
-      const record = (titles: string[], skipped?: string[]): string[] => {
+      const record = (titles: string[], skipped?: string[], idle?: string[]): string[] => {
         const lines = shardText(
           commit,
           titles.map((title) => ({ title, file: spec, touches: [ref(a, 'add@0', 1, 3)] })),
@@ -390,7 +390,8 @@ test.group('createCbd', () => {
           .trimEnd()
           .split('\n')
         if (skipped !== undefined) {
-          lines.splice(1, 0, JSON.stringify({ type: 'declared', file: spec, titles: ['adds', 'reads'], skipped }))
+          const declared = { type: 'declared', file: spec, titles: ['adds', 'reads'], skipped, idle }
+          lines.splice(1, 0, JSON.stringify(declared))
         }
         writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
         cbd.build()
@@ -400,6 +401,8 @@ test.group('createCbd', () => {
       record(['adds', 'reads'], [])
       // The file ran, so only what it declares says the run was a narrowed one.
       assert.deepEqual(record(['adds'], []), ['adds', 'reads'])
+      // `idle` covers a filtered-out test as well as a skipped one, so it is kept.
+      assert.deepEqual(record(['adds'], [], ['reads']), ['adds', 'reads'])
       // A test the file now skips was not left out by anyone: nothing is carried.
       assert.deepEqual(record(['adds'], ['reads']), ['adds'])
     } finally {
