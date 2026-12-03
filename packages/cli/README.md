@@ -55,6 +55,11 @@ and builds from that alone.
 A plain `cbd build` whose shards leave out a spec the nearest map knows is incremental too, so an
 unfinished run forgets nothing. `cbd build --full` builds from the shards alone.
 
+After a run of a subset, `collect` (and `finish`) lists each selected test that did not run and why:
+skipped, no longer declared in its file (renamed or deleted; adapters other than `node:test` say),
+nothing from its file ran, or simply did not run. A runner that filters out a selected test still
+exits `0`, so this is where it shows. It is a report and does not change the exit status.
+
 The adapters are inert unless `CBD_SHARD` is set, so the same `test` script works for ordinary runs
 and for `cbd collect`.
 

@@ -11,15 +11,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createCbd, headCommit, type BuildResult, type CbdConfig } from '@spikedpunch/cbd'
-import { parseShard } from '@spikedpunch/cbd/adapter'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
+import { notRunLine, reconcile, testName, type NotRun, type TestName } from './reconcile.js'
 import { plural, shown } from './render.js'
-
-interface TestName {
-  file: string | null
-  title: string
-}
 
 interface Session {
   id: string
@@ -179,7 +174,7 @@ export interface FinishResult {
   /** Tests that ran and failed. */
   failed: TestName[]
   /** Tests (or whole files, with no title) the selection named and no command ran. */
-  notRun: Array<{ file: string | null; title?: string }>
+  notRun: NotRun[]
   built?: BuildResult
 }
 
@@ -201,7 +196,6 @@ export function finish(
     notRun: [],
   }
   const shards: string[] = []
-  const ran: TestName[] = []
   for (const run of runs) {
     const why =
       run.status === undefined
@@ -214,45 +208,20 @@ export function finish(
               ? 'recorded no shard'
               : undefined
     if (why !== undefined) result.failedCommands.push({ label: run.label, why })
-    for (const name of run.shards) {
-      const path = join(dir, name)
-      shards.push(path)
-      let parsed
-      try {
-        parsed = parseShard(readFileSync(path, 'utf8'), path, { allowIncomplete: true })
-      } catch {
-        continue // The build refuses it by name.
-      }
-      for (const record of parsed) {
-        if (record.type !== 'test' || record.status === 'skipped') continue
-        const test = { file: record.file, title: record.title }
-        ran.push(test)
-        if (record.status === 'failed') result.failed.push(test)
-      }
-    }
+    shards.push(...run.shards.map((name) => join(dir, name)))
   }
 
-  const key = (test: TestName): string => `${test.file ?? ''}\u0000${test.title}`
-  const keys = new Set(ran.map(key))
-  const titles = new Set(ran.map((test) => test.title))
-  const files = new Set(ran.map((test) => test.file))
-  result.notRun = [
-    ...(session.selected?.tests ?? []).filter((test) =>
-      test.file === null ? !titles.has(test.title) : !keys.has(key(test)),
-    ),
-    ...(session.selected?.files ?? [])
-      .filter((file) => !files.has(file))
-      .map((file) => ({ file })),
-  ]
-
-  const name = (test: { file: string | null; title?: string }): string =>
-    [test.file === null ? undefined : shown(options.root, test.file), test.title]
-      .filter((part) => part !== undefined)
-      .join(' > ')
+  const { failed, notRun } = reconcile(
+    session.selected?.tests ?? [],
+    session.selected?.files ?? [],
+    shards,
+  )
+  result.failed = failed
+  result.notRun = notRun
   const lines = [
     ...result.failedCommands.map((entry) => `failed command: ${entry.label} ${entry.why}`),
-    ...result.failed.map((test) => `failed: ${name(test)}`),
-    ...result.notRun.map((test) => `selected and not run: ${name(test)}`),
+    ...failed.map((test) => `failed: ${testName(options.root, test)}`),
+    ...notRun.map((test) => notRunLine(options.root, test)),
   ]
 
   if (result.failedCommands.length > 0) {

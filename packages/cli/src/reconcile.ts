@@ -1,0 +1,91 @@
+/**
+ * What was selected set against what the shards say ran. A runner that filtered
+ * out a selected test still exits 0, so only the shards can tell.
+ */
+import { readFileSync } from 'node:fs'
+import { parseShard } from '@spikedpunch/cbd/adapter'
+import { shown } from './render.js'
+
+export interface TestName {
+  file: string | null
+  title: string
+}
+
+export interface NotRun {
+  file: string | null
+  /** Absent for a file selected whole. */
+  title?: string
+  why: 'skipped' | 'not-declared' | 'file-not-run' | 'not-run'
+}
+
+const WHY: Record<NotRun['why'], string> = {
+  skipped: 'skipped',
+  'not-declared': 'its file no longer declares it: renamed or deleted',
+  'file-not-run': 'nothing from its file ran',
+  'not-run': 'did not run',
+}
+
+export function reconcile(
+  selected: readonly TestName[],
+  wholeFiles: readonly string[],
+  shards: readonly string[],
+): { failed: TestName[]; notRun: NotRun[] } {
+  const ran: TestName[] = []
+  const skipped: TestName[] = []
+  const failed: TestName[] = []
+  const declared = new Map<string, Set<string>>()
+  for (const path of shards) {
+    let records: ReturnType<typeof parseShard>
+    try {
+      records = parseShard(readFileSync(path, 'utf8'), path, { allowIncomplete: true })
+    } catch {
+      continue // The build refuses it by name.
+    }
+    for (const record of records) {
+      if (record.type === 'declared') {
+        const titles = declared.get(record.file) ?? new Set<string>()
+        for (const title of record.titles) titles.add(title)
+        declared.set(record.file, titles)
+      }
+      if (record.type !== 'test') continue
+      const test = { file: record.file, title: record.title }
+      if (record.status === 'skipped') skipped.push(test)
+      else ran.push(test)
+      if (record.status === 'failed') failed.push(test)
+    }
+  }
+
+  const key = (test: TestName): string => `${test.file ?? ''}\u0000${test.title}`
+  const keys = (tests: TestName[]): Set<string> => new Set(tests.map(key))
+  const ranKeys = keys(ran)
+  const skippedKeys = keys(skipped)
+  const titles = new Set(ran.map((test) => test.title))
+  const files = new Set(ran.map((test) => test.file))
+  const why = (test: TestName): NotRun['why'] => {
+    if (skippedKeys.has(key(test))) return 'skipped'
+    if (test.file === null) return 'not-run'
+    if (declared.get(test.file)?.has(test.title) === false) return 'not-declared'
+    return files.has(test.file) ? 'not-run' : 'file-not-run'
+  }
+  return {
+    failed,
+    notRun: [
+      ...selected
+        .filter((test) =>
+          test.file === null ? !titles.has(test.title) : !ranKeys.has(key(test)),
+        )
+        .map(({ file, title }) => ({ file, title, why: why({ file, title }) })),
+      ...wholeFiles
+        .filter((file) => !files.has(file))
+        .map((file) => ({ file, why: 'file-not-run' as const })),
+    ],
+  }
+}
+
+export const testName = (root: string, test: { file: string | null; title?: string }): string =>
+  [test.file === null ? undefined : shown(root, test.file), test.title]
+    .filter((part) => part !== undefined)
+    .join(' > ')
+
+export const notRunLine = (root: string, test: NotRun): string =>
+  `selected and not run: ${testName(root, test)} (${WHY[test.why]})`

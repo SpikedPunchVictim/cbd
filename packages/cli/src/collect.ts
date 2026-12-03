@@ -48,6 +48,7 @@ import {
   type Cbd,
   type CbdConfig,
 } from '@spikedpunch/cbd'
+import { notRunLine, reconcile } from './reconcile.js'
 import { EXIT } from './exit.js'
 import { plural, shown } from './render.js'
 import { UsageError } from './args.js'
@@ -398,6 +399,10 @@ export function collect(options: CollectOptions): number {
     }
 
     const status = result.status ?? EXIT.error
+    if (plan.titles !== undefined) {
+      const { notRun } = reconcile(plan.selected ?? [], plan.files ?? [], written)
+      for (const test of notRun) out(notRunLine(options.root, test))
+    }
     const required = options.requireService === true || options.config.requireService === true
     if (required && status === 0 && !written.some((path) => path.endsWith('.service.ndjson'))) {
       err(

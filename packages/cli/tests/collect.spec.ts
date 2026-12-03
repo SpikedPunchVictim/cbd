@@ -999,3 +999,38 @@ test.group('cbd verify and select --against', () => {
     }
   })
 })
+
+test.group('selected and not run', () => {
+  test('collect says why each selected test did not run', () => {
+    const { repo, root, spec, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const selected = JSON.parse(invoke(root, 'select', '--format', 'json').out.join('\n')) as {
+        selected: Array<{ title: string }>
+      }
+      const [first, second] = selected.selected.map((entry) => entry.title)
+      const runner = join(root, '.cbd', 'partial.mjs')
+      writeFileSync(
+        runner,
+        "import { writeFileSync } from 'node:fs'\n" +
+          "const records = [{ type: 'shard', version: 2, commit: process.env.CBD_COMMIT, pid: 1, startedAt: 'T0' }, " +
+          `{ type: 'test', index: 0, title: ${JSON.stringify(first)}, file: ${JSON.stringify(spec)}, status: 'skipped', touches: [] }, ` +
+          `{ type: 'declared', file: ${JSON.stringify(spec)}, titles: [${JSON.stringify(first)}] }, ` +
+          "{ type: 'end', tests: 1, finishedAt: 'T1' }]\n" +
+          "writeFileSync(process.env.CBD_SHARD, records.map((r) => JSON.stringify(r)).join('\\n') + '\\n')\n",
+      )
+      const answer = invoke(root, 'collect', '--no-build', '--', process.execPath, runner)
+      assert.equal(answer.code, EXIT.ok, answer.err.join('\n'))
+      const lines = answer.out.filter((line) => line.startsWith('selected and not run:')).sort()
+      assert.equal(lines.length, 2, answer.out.join('\n'))
+      assert.ok(lines.some((line) => line.endsWith(`> ${first!} (skipped)`)), lines.join('\n'))
+      assert.ok(
+        lines.some((line) => line.includes(`> ${second!} (its file no longer declares it`)),
+        lines.join('\n'),
+      )
+    } finally {
+      cleanup()
+    }
+  })
+})

@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **Selected and not run.** After running a subset, `collect` and `finish` name each selected test
+  that did not run and why (skipped, no longer declared, its file did not run).
+
 - **`cbd verify -- <full test command>`** runs the whole suite and names each failing test the
   selection would have skipped. **`cbd select --commit <a> --against <b>`** shows what two maps
   choose for the same change.
