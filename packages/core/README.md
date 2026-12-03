@@ -61,6 +61,7 @@ Selection rules (`include`, `alwaysAll`, `alwaysSelect`, `unknownPolicy`, `betwe
 | `reaches(test, target)` | The inverse: does one test reach this file or line? |
 | `stats(options?)` | Map size, untested files, tests per file/function, widest files. |
 | `verify(selection, changes, outcomes)` | Pure check of a selection against supplied outcomes. |
+| `doctor(options?)` | What stands between the map and a narrow answer: coded findings. |
 
 ```ts
 const build = cbd.build({ commit: 'HEAD' })

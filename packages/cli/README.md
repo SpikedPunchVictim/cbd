@@ -22,6 +22,7 @@ cbd begin   [--no-select] [--root <dir>] [--format json]
 cbd run     [--label <name>] -- <test command>
 cbd finish  [--no-build] [--root <dir>] [--format json]
 cbd verify  [--since <ref>] [--format json] -- <full test command>
+cbd doctor  [--commit <sha>] [--format json]
 cbd gc      [--keep <n>] [--root <dir>] [--format json]
 ```
 
@@ -184,6 +185,14 @@ pnpm exec cbd select --commit <a> --against <b> --format json
 What each of the two maps chooses for the changes since `<a>` (or `--since <ref>`): `base`,
 `against`, `onlyBase`, `onlyAgainst`. It checks that a chain of partial updates still selects what a
 full recording does. The last two are empty when either side answers `all`, so read `mode` first.
+
+### `cbd doctor`
+
+Lists what stands between the map and a narrow answer you can trust, one finding per line (`--format
+json`: `{ map, findings: [{ code, message, paths? }] }`). Codes: the selection warning codes that
+apply with no change at all (`dirty-map`, `old-map`, `chain-expired`), `unhealthy`, `partial-chain`,
+`partial-paths`, `unfinished-files`, `owed-tests`, `unseen-code` and `no-service-shard`. It always
+exits `0` when it has a map to read.
 
 ### `cbd gc`
 

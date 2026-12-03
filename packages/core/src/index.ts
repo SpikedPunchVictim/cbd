@@ -18,6 +18,8 @@ export type {
   BuildResult,
   Cbd,
   CbdConfig,
+  DoctorFinding,
+  DoctorResult,
   ExplainReason,
   ExplainResult,
   ExplainSelection,

@@ -57,7 +57,7 @@ import {
   renderJson,
   selectLines,
   statsLines,
-  summaryLines,
+  summaryLines, shown
 } from './render.js'
 
 export { EXIT } from './exit.js'
@@ -93,6 +93,7 @@ Usage:
   cbd run     [--label <name>] -- <test command>
   cbd finish  [--no-build] [--root <dir>] [--format json]
   cbd verify  [--since <ref>] [--root <dir>] [--format json] -- <full test command>
+  cbd doctor  [--commit <sha>] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
 
 select exits 0 when it selected a subset and 3 when the answer is "run all",
@@ -124,6 +125,8 @@ tree is dirty, and lists the selected tests that did not run.
 verify runs the whole suite and lists the failing tests the selection would have
 skipped; it exits 1 if there is one. select --commit <a> --against <b> shows what
 each of two maps chooses for the changes since <a> (or --since).
+
+doctor lists what stands between the map and a narrow answer one can trust.
 
 gc keeps the newest --keep runs of each kind (default 10) under the state
 directory and removes the rest. It always keeps the map select would use here and
@@ -565,6 +568,25 @@ function runStats(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
+function runDoctor(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
+  const result = cbd.doctor(parsed.commit === undefined ? {} : { commit: parsed.commit })
+  const { map, findings } = result
+  const lines = [
+    `map ${map.commit.slice(0, 7)}: ${plural(map.tests, 'test')}, ` +
+      `${plural(map.distance, 'commit')} behind HEAD`,
+    ...findings.flatMap((finding) => [
+      `${finding.code}: ${finding.message}`,
+      ...(finding.paths ?? []).slice(0, 10).map((path) => `  ${shown(parsed.root, path)}`),
+      ...((finding.paths?.length ?? 0) > 10
+        ? [`  and ${String(finding.paths!.length - 10)} more`]
+        : []),
+    ]),
+    ...(findings.length === 0 ? ['nothing to report'] : []),
+  ]
+  output(parsed, result, lines, io)
+  return EXIT.ok
+}
+
 function runFlaky(config: CbdConfig, parsed: ParsedArgs, io: Io): number {
   const result: FlakyResult = findFlaky({
     root: config.root,
@@ -723,6 +745,8 @@ export function run(argv: string[], options: RunOptions): number {
         return runSession(config, parsed, options)
       case 'verify':
         return runVerify(config, parsed, options)
+      case 'doctor':
+        return runDoctor(cbd, parsed, options)
       case 'gc':
         return runGc(config, parsed, options)
     }

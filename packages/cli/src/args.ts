@@ -28,6 +28,7 @@ export type Command =
   | 'run'
   | 'finish'
   | 'verify'
+  | 'doctor'
   | 'gc'
   | 'version'
   | 'help'
@@ -114,6 +115,7 @@ const COMMANDS = new Set<string>([
   'run',
   'finish',
   'verify',
+  'doctor',
   'gc',
   'help',
 ])
@@ -174,6 +176,7 @@ const ALLOWED: Record<Command, readonly string[]> = {
   run: ['label'],
   finish: ['build'],
   verify: ['since'],
+  doctor: ['commit'],
   gc: ['keep'],
   help: [],
 }

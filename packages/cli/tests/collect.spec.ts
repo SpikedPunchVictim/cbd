@@ -1000,6 +1000,30 @@ test.group('cbd verify and select --against', () => {
   })
 })
 
+test.group('cbd doctor', () => {
+  test('names what a map owes and what it was built from', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      const codes = (): string[] => {
+        const answer = invoke(root, 'doctor', '--format', 'json')
+        assert.equal(answer.code, EXIT.ok, answer.err.join('\n'))
+        return (JSON.parse(answer.out.join('\n')) as { findings: Array<{ code: string }> }).findings.map(
+          (finding) => finding.code,
+        )
+      }
+      assert.deepEqual(codes(), [])
+
+      repo.write('notes.txt', 'x\n')
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      assert.deepEqual(codes(), ['dirty-map'])
+      assert.match(invoke(root, 'doctor').out.join('\n'), /dirty-map: .*\n  notes\.txt/)
+    } finally {
+      cleanup()
+    }
+  })
+})
+
 test.group('selected and not run', () => {
   test('collect says why each selected test did not run', () => {
     const { repo, root, spec, cleanup } = prepared()

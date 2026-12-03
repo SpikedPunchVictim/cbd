@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`cbd doctor`** lists what costs a map precision or trust: built from a dirty tree, past its
+  limits, partial chain, partial or unfinished files, owed tests, code a diff cannot show.
+
 - **Selected and not run.** After running a subset, `collect` and `finish` name each selected test
   that did not run and why (skipped, no longer declared, its file did not run).
 

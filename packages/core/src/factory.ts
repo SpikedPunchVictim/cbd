@@ -185,6 +185,19 @@ export interface MapSummary {
   tests: number
 }
 
+/** One thing about a map that costs selection precision or trust. */
+export interface DoctorFinding {
+  /** A `WarningCode` of `select`, or one of doctor's own. */
+  code: string
+  message: string
+  paths?: string[]
+}
+
+export interface DoctorResult {
+  map: MapSummary
+  findings: DoctorFinding[]
+}
+
 export interface SelectResult {
   selection: Selection
   /**
@@ -400,6 +413,8 @@ export interface Cbd {
   reachesRows(rows: readonly ReachRow[], options?: { commit?: string }): ReachRowResult[]
 
   stats(options?: { commit?: string }): StatsResult
+  /** What stands between this map and a narrow answer one can trust. */
+  doctor(options?: { commit?: string }): DoctorResult
   /** Pure: no suite is run, the outcomes are supplied. */
   verify(selection: Selection, changes: Change[], outcomes: GroundTruth): Verification
 }
@@ -1421,6 +1436,59 @@ export function createCbd(configured: CbdConfig): Cbd {
           tests: map.tests.filter((entry) => reached.has(entry)),
         }
       })
+    },
+
+    doctor(options: { commit?: string } = {}): DoctorResult {
+      const loaded = readMap(options.commit ?? mapCommitForHead())
+      const map = loaded.map
+      const findings: DoctorFinding[] = []
+      const add = (code: string, message: string, paths?: readonly string[]): void => {
+        findings.push({
+          code,
+          message,
+          ...(paths === undefined || paths.length === 0 ? {} : { paths: [...paths] }),
+        })
+      }
+      // A selection of no change at all still applies the age and chain limits.
+      const { selection } = cbd.select({ commit: map.commit, changes: [] })
+      for (const warning of selection.warningDetails ?? []) {
+        add(warning.code, warning.message, warning.code === 'dirty-map' ? map.dirtyFiles : undefined)
+      }
+      if (map.unhealthy !== undefined) {
+        add('unhealthy', `every in-scope change runs everything: ${map.unhealthy.join('; ')}`)
+      }
+      if (map.carried !== undefined && map.carried.depth !== 0) {
+        const { depth, fullBase } = map.carried
+        add(
+          'partial-chain',
+          depth === undefined || fullBase === undefined
+            ? 'this map was carried from earlier ones, and its last full build is not recorded'
+            : `${String(depth)} partial update(s) since a build that ran every test, at ${fullBase.slice(0, 7)}`,
+        )
+      }
+      if (map.partial !== undefined) {
+        add('partial-paths', 'a change to any of these runs everything', map.partial)
+      }
+      if (map.unfinished !== undefined) {
+        add('unfinished-files', 'recorded only partway; each runs whole', map.unfinished)
+      }
+      if (map.nonGreen !== undefined) {
+        add(
+          'owed-tests',
+          `${String(map.nonGreen.length)} test(s) failed or did not run and are selected until they pass`,
+          [...new Set(map.nonGreen.flatMap((test) => (test.file === null ? [] : [test.file])))],
+        )
+      }
+      for (const [reason, tests] of Object.entries(map.opaque ?? {})) {
+        // Written by the build for code a diff cannot show; see `markUnseenCode`.
+        if (/^runs .*, which (git ignores|is outside the repository)$/.test(reason)) {
+          add('unseen-code', `${String(tests?.length ?? 0)} test(s) run on any change: it ${reason}`)
+        }
+      }
+      if (config.requireService === true && !map.shards.some((name) => name.endsWith('.service.ndjson'))) {
+        add('no-service-shard', 'requireService is set and the map holds no service shard')
+      }
+      return { map: summarize(loaded), findings }
     },
 
     stats(options: { commit?: string } = {}): StatsResult {
