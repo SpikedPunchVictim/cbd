@@ -110,8 +110,8 @@ collector lock is checked before anything runs.
 no service shard was written: the service never attached.
 
 gc keeps the newest --keep runs of each kind (default 10) under the state
-directory and removes the rest. It always keeps the map select is using, and
-never touches anything else in .cbd. A run's shards (one per test file
+directory and removes the rest. It always keeps the map select would use here and
+from every local branch and worktree head, and never touches anything else in .cbd. A run's shards (one per test file
 for Jest, Vitest and node:test) are kept or removed together.
 
 reaches answers the question explain asks backwards: does this one test reach this

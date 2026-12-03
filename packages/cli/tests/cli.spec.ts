@@ -8,6 +8,7 @@
  * leave the wiring between them untested.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -1382,6 +1383,47 @@ test.group('cbd gc', () => {
       )
       assert.equal(readdirSync(shards).filter((name) => name.startsWith('run-b')).length, 4)
       assert.equal(readdirSync(shards).filter((name) => name.startsWith('run-c')).length, 4)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  // A long-lived branch's only map is old, and `gc` on main must not take it.
+  test('keeps the map every branch and worktree head would use', () => {
+    const repo = tempRepo()
+    try {
+      repo.write('src/a.ts', 'export const a = 1\n')
+      repo.commit('base')
+      const root = realpath(repo.root)
+      const maps = join(root, '.cbd', 'maps')
+      const git = (...args: string[]): string =>
+        execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+      repo.write('.gitignore', '.cbd/\n')
+      repo.commit('ignore')
+      const main = git('rev-parse', '--abbrev-ref', 'HEAD')
+      let hours = 0
+      const mapped = (name: string): string => {
+        repo.write(`src/${name}.ts`, 'export {}\n')
+        const commit = repo.commit(name)
+        mkdirSync(join(maps, commit), { recursive: true })
+        writeFileSync(join(maps, commit, 'map.json'), '{}')
+        aged(join(maps, commit), hours++)
+        return commit
+      }
+      git('switch', '-qc', 'long-lived')
+      const branch = mapped('branch')
+      git('switch', '-q', main)
+      git('switch', '-qc', 'gone')
+      const detached = mapped('detached')
+      git('switch', '-q', main)
+      git('worktree', 'add', '-q', '--detach', join(root, '.cbd', 'wt'), detached)
+      git('branch', '-qD', 'gone')
+      const superseded = mapped('m1')
+      const newest = mapped('m2')
+
+      assert.equal(invoke(root, 'gc', '--keep', '1').code, EXIT.ok)
+      assert.deepEqual(readdirSync(maps).sort(), [branch, detached, newest].sort())
+      assert.equal(existsSync(join(maps, superseded)), false)
     } finally {
       repo.cleanup()
     }

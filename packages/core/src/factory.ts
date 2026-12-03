@@ -434,9 +434,11 @@ export function nearestMapCommit(
   stateDir = '.cbd',
   mapsDir?: string,
   exclude?: string,
+  /** The commit to search back from. Default HEAD. */
+  from?: string,
 ): string | undefined {
   const canonical = realpath(resolve(root))
-  const head = headCommit(canonical)
+  const head = from ?? headCommit(canonical)
   let candidates: string[]
   try {
     candidates = git(canonical, ['rev-list', '--max-count=200', head]).trim().split('\n')

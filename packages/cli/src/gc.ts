@@ -11,8 +11,9 @@
  *   `<state>/maps/<c>`   one merged map per commit, small but unbounded.
  *
  * `--keep <n>` keeps the newest `n` runs of the shard pool and the newest `n` maps,
- * by mtime (a run's age is its newest file's). The map `select` would use is kept
- * even when it is older than that, because deleting the map the next command
+ * by mtime (a run's age is its newest file's). The map `select` would use, from
+ * this checkout or any local branch or worktree head, is kept even when it is
+ * older than that, because deleting the map the next command
  * depends on turns a working repository into one that fails — the same reason
  * `collect` never hands the build a half-written map.
  *
@@ -22,6 +23,7 @@
  * nested directory — is not this command's to delete, and a missing state directory
  * is an empty pool rather than an error.
  */
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { mapDir, nearestMapCommit } from '@spikedpunch/cbd'
@@ -161,19 +163,35 @@ function sizeOf(path: string): number {
   return bytes
 }
 
+/** The head of every local branch and every worktree, a detached one included. */
+function heads(root: string): string[] {
+  const git = (args: string[]): string[] => {
+    try {
+      return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+        .split('\n')
+    } catch {
+      return []
+    }
+  }
+  const branches = git(['for-each-ref', '--format=%(objectname)', 'refs/heads'])
+  const worktrees = git(['worktree', 'list', '--porcelain']).flatMap((line) =>
+    line.startsWith('HEAD ') ? [line.slice('HEAD '.length)] : [],
+  )
+  return [...new Set([...branches, ...worktrees])].filter((head) => COMMIT_NAME.test(head))
+}
+
 /**
  * Removes every candidate not in `keep`, and answers the counts.
  *
- * The keep set is the newest `n` plus `essential`, if the caller named one; the
- * essential entry is not counted twice when it is already among the newest.
+ * The keep set is the newest `n` plus the `essential` ones; an essential entry is
+ * not counted twice when it is already among the newest.
  */
 function prune(
   pool: Candidate[],
   keep: number,
-  essential: string | undefined,
+  essential: ReadonlySet<string> = new Set(),
 ): { kept: number; removed: number; bytes: number } {
-  const keepSet = new Set(pool.slice(0, keep).map((entry) => entry.key))
-  if (essential !== undefined) keepSet.add(essential)
+  const keepSet = new Set([...pool.slice(0, keep).map((entry) => entry.key), ...essential])
 
   let kept = 0
   let removed = 0
@@ -204,22 +222,22 @@ export function gc(options: GcOptions): GcResult {
   // same directory would make the essential-map set miss the map it just found.
   const root = realpath(options.root)
   const stateDir = options.stateDir ?? '.cbd'
-  const shards = prune(shardCandidates(join(root, stateDir, 'shards')), options.keep, undefined)
+  const shards = prune(shardCandidates(join(root, stateDir, 'shards')), options.keep)
 
   // `select` reads the nearest map in the commit history, which is not
   // necessarily the newest one built — a recorded commit can sit under newer
-  // maps from another branch. Keep it so gc cannot strand the next selection.
-  const current = nearestMapCommit(root, stateDir, options.mapsDir)
-  const essential = current === undefined ? undefined : mapDir(root, current, stateDir, options.mapsDir)
+  // maps from another branch. Keep it, and the one every other branch and
+  // worktree would use, so gc cannot strand a later selection.
+  const essential = new Set<string>()
+  for (const head of [undefined, ...heads(root)]) {
+    const found = nearestMapCommit(root, stateDir, options.mapsDir, undefined, head)
+    if (found !== undefined) essential.add(mapDir(root, found, stateDir, options.mapsDir))
+  }
   // Resolved the same way `mapDir` resolves it: a relative `mapsDir` in the config
   // is rooted at the repository, not at whatever directory `cbd` was invoked from.
   const mapsRoot =
     options.mapsDir === undefined ? join(root, stateDir, 'maps') : resolve(root, options.mapsDir)
-  const maps = prune(
-    mapCandidates(mapsRoot),
-    options.keep,
-    essential !== undefined && existsSync(essential) ? essential : undefined,
-  )
+  const maps = prune(mapCandidates(mapsRoot), options.keep, essential)
 
   return {
     keep: options.keep,

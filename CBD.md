@@ -745,9 +745,9 @@ and warn.
 suite — so an unbounded `.cbd/shards` grows by that much per run. `cbd gc --keep <n>` keeps the
 newest `n` runs of shards (a run's per-test-file shards are kept or removed together, aged by the
 newest file) and the newest `n` maps (default 10, ordered by mtime rather than by name) and
-removes the rest. It always keeps the map `select` would read, which can be older than the newest
-`n` when another branch has recorded since; deleting it would turn a working selection into "no
-map". Only files directly in `shards/` and commit-named directories holding a `map.json` directly in `maps/` are candidates, so a
+removes the rest. It always keeps the map `select` would read from this checkout and from every
+local branch and worktree head, which can be older than the newest `n` when another branch has
+recorded since; deleting it would turn a working selection into "no map". Only files directly in `shards/` and commit-named directories holding a `map.json` directly in `maps/` are candidates, so a
 scratch file beside them is never touched.
 
 ### 8.2 Which changes

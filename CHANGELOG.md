@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- **`cbd gc` keeps what other branches and worktrees need.** It kept only the map of the current
+  checkout, so pruning on `main` could remove the only map in a long-lived branch's history.
+
 - **`requireClean` keeps uncommitted work out of a shared map.** With it, `cbd build` refuses and
   names the dirty files. An uncommitted edit outside the root that the recording ran now marks a map
   dirty too; before, only changes under the root did, and reverting such an edit left no diff.
