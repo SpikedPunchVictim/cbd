@@ -249,6 +249,19 @@ export interface CoverageMap {
   unfinished?: string[]
 }
 
+
+export interface LinkVariance {
+  /** Tests recorded more than once. With none, nothing was compared. */
+  compared: number
+  /** A function a test reached in `seen` of its `of` recordings. */
+  links: Array<{
+    test: { file: string | null; title: string }
+    file: string
+    function: string
+    seen: number
+    of: number
+  }>
+}
 export interface MapBuildOptions {
   commit: string
   builtAt?: string
@@ -284,6 +297,8 @@ export interface MapBuildOptions {
    * `node_modules`, matching `resolve.ts`.
    */
   keepDir?: (path: string) => boolean
+  /** Told which links were not in every recording of their test. Costs memory, so only on request. */
+  onVariance?: (report: LinkVariance) => void
   /**
    * Whether to include tests that did not pass. Default false: a test that
    * aborted early executed *less* than it should have, so its touches
@@ -523,6 +538,22 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     return index
   }
 
+  // Per test and kind of recorder: how often it was recorded, and how often each link was.
+  const recordings =
+    options.onVariance === undefined
+      ? undefined
+      : new Map<string, { index: number; of: number; links: Map<string, [TouchRef, number]> }>()
+  const observe = (attributed: boolean, index: number, touches: ResolvedTest['touches']): void => {
+    if (recordings === undefined) return
+    const id = `${String(attributed)} ${String(index)}`
+    const at = recordings.get(id) ?? { index, of: 0, links: new Map<string, [TouchRef, number]>() }
+    recordings.set(id, at)
+    at.of += 1
+    for (const [link, ref] of new Map(touches.map((ref) => [`${ref[0]}\u0000${ref[1]}`, ref]))) {
+      at.links.set(link, [ref, (at.links.get(link)?.[1] ?? 0) + 1])
+    }
+  }
+
   const attributedTests: ResolvedTest[] = []
   // The tests already listed on each function, so adding one is not a scan of them.
   const listed = new Map<FunctionEntry, Set<number>>()
@@ -630,6 +661,7 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
         }
       }
       addTouches(index, test.touches)
+      observe(false, index, test.touches)
     }
 
     // Import-phase reads: a helper called at spec load read a file before any
@@ -755,6 +787,20 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     const index = testIndex.get(key)
     if (index === undefined) continue
     addTouches(index, test.touches)
+    observe(true, index, test.touches)
+  }
+
+  if (recordings !== undefined) {
+    const repeated = [...recordings.values()].filter((at) => at.of > 1)
+    options.onVariance!({
+      compared: new Set(repeated.map((at) => at.index)).size,
+      links: repeated.flatMap((at) => {
+        const { file, title } = tests[at.index]!
+        return [...at.links.values()]
+          .filter(([, seen]) => seen < at.of)
+          .map(([ref, seen]) => ({ test: { file, title }, file: ref[0], function: ref[1], seen, of: at.of }))
+      }),
+    })
   }
 
   const nonGreen = [...failedTests]

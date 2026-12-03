@@ -76,7 +76,7 @@ const HELP = `cbd — run the tests that reach the code you changed
 
 Usage:
   cbd --version
-  cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>]
+  cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>] [--variance]
   cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code> ...]] [--commit <sha>]
               [--patch <file.diff> | --change <path>:<start>[-<end>]]
               [--emit-selection <path>]
@@ -177,6 +177,7 @@ function runBuild(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
     ...(parsed.partial ? { partial: true } : {}),
     ...(parsed.incremental ? { incremental: true } : {}),
     ...(parsed.full ? { full: true } : {}),
+    ...(parsed.variance ? { variance: true } : {}),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),
   })
   output(parsed, result, buildLines(result, parsed.root), io)

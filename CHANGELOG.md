@@ -5,6 +5,8 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- `build --variance` reports the functions a test reached in only some of its recordings.
+
 - `collect --repeat <n>` records one command several times and builds from all the runs.
 
 - `verify` no longer reports nothing missed when the command failed and a skipped test file recorded

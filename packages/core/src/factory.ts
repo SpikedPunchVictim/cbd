@@ -39,6 +39,7 @@ import {
   type CoverageMap,
   type LoadedMap,
   type TestEntry,
+  type LinkVariance,
 } from './map.js'
 import {
   fileDefinesTests,
@@ -108,6 +109,8 @@ export interface BuildOptions {
   shards?: string[]
   /** Accept an interrupted shard (no `end` record). Default false. */
   partial?: boolean
+  /** Report the links that were not in every recording of their test. */
+  variance?: boolean
   /** Include tests that did not pass. Default false; see `MapBuildOptions`. */
   includeNonGreen?: boolean
   /**
@@ -146,6 +149,8 @@ export interface BuildResult {
    * that ran them are marked `opaque`.
    */
   unseenCode?: string[]
+  /** Present when asked for: see `BuildOptions.variance`. */
+  variance?: LinkVariance
 }
 
 export interface SelectOptions {
@@ -965,8 +970,12 @@ export function createCbd(configured: CbdConfig): Cbd {
       }
 
       const uncommitted = dirtyFiles(root, stateDir, mapsDir)
+      let variance: LinkVariance | undefined
       const map = buildMap(inputs, {
         commit,
+        ...(options.variance === true
+          ? { onVariance: (found: LinkVariance) => (variance = found) }
+          : {}),
         includeNonGreen: options.includeNonGreen === true,
         mayBeGone: (path) => gitIgnores(root, path),
         scan: options.scan ?? scanFromEnv(),
@@ -1104,6 +1113,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         shards: out.shards,
         ...(incremental === undefined ? {} : { incremental }),
         ...(unseenCode.length === 0 ? {} : { unseenCode }),
+        ...(variance === undefined ? {} : { variance }),
       }
     },
 

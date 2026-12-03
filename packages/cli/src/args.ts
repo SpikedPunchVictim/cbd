@@ -67,6 +67,8 @@ export interface ParsedArgs {
   /** `collect`: the target is not loopback, and attaching to it is intended. */
   allowRemote: boolean
   requireService: boolean
+  /** `build`: report links that varied between recordings. */
+  variance: boolean
   /** `collect`: run the command this many times and union the recordings. */
   repeat?: number
   /** `collect`/`finish`: fail when a selected test did not run. */
@@ -173,6 +175,7 @@ const BOOLEAN_FLAGS = new Set([
   'allow-remote',
   'require-service',
   'require-selected',
+  'variance',
 ])
 
 /** Global flags every command accepts; the rest are per command. */
@@ -180,7 +183,7 @@ const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 
 const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
-  build: ['commit', 'partial', 'incremental', 'full', 'base'],
+  build: ['commit', 'partial', 'incremental', 'full', 'base', 'variance'],
   select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against', 'split'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
@@ -586,6 +589,7 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     allowRemote,
     requireService: flags.get('require-service') === true,
     requireSelected: flags.get('require-selected') === true,
+    variance: flags.get('variance') === true,
     ...(file === undefined ? {} : { file }),
     ...(keep === undefined ? {} : { keep }),
     ...(repeat === undefined ? {} : { repeat }),

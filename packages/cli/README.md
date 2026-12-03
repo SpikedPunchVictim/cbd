@@ -190,6 +190,10 @@ tests are carried over, not dropped (`cbd build --full` starts clean). There is 
 run, for suites whose tests do not reach the same code each time. It stops at the first failing run
 and answers its status; nothing is built then.
 
+`cbd build --variance` says how unstable those recordings were: per test file, how many functions a
+test reached in only some of its recordings (`--format json` names each one). It compares only tests
+recorded more than once, and says so when there are none.
+
 ### `cbd verify`
 
 Measures selection before you trust it. It selects for the changes since the map's commit (or

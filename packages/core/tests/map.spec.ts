@@ -32,6 +32,7 @@ import {
   testsReading,
   relocateRange,
   type CoverageMap,
+  type LinkVariance,
 } from '../src/map.js'
 import type { ResolvedShard, ResolvedTest } from '../src/resolve.js'
 import type { ShardHeader, ShardRecord, TouchRef } from '../src/shard.js'
@@ -113,6 +114,27 @@ test('many tests sharing many functions merge in linear time', () => {
   const elapsed = performance.now() - started
   assert.equal(map.files[A]!['fn0@0']!.tests.length, 16000)
   assert.ok(elapsed < 750, `merging took ${String(Math.round(elapsed))} ms`)
+})
+
+test('variance names the links a test had in only some of its recordings', () => {
+  const add = ref(A, 'add@0', 1, 3)
+  const sub = ref(A, 'sub@0', 5, 7)
+  const served = ref(B, 'serve@0', 1, 3)
+  let report: LinkVariance | undefined
+  mergeShards(
+    [
+      shard('run1', [testRecord('adds', [add, sub]), testRecord('once', [add])]),
+      // A service's evidence is compared with a service's, not with the runner's.
+      shard('run1.service', [{ ...testRecord('adds', [served]), attributed: true }]),
+      shard('run2', [testRecord('adds', [add])]),
+      shard('run2.service', [{ ...testRecord('adds', [served]), attributed: true }]),
+    ],
+    { commit: 'c0ffee', onVariance: (found) => (report = found) },
+  )
+  assert.deepEqual(report, {
+    compared: 1,
+    links: [{ test: { file: null, title: 'adds' }, file: A, function: 'sub@0', seen: 1, of: 2 }],
+  })
 })
 
 // A failed test's window is not trustworthy, so it earns no touches and no entry

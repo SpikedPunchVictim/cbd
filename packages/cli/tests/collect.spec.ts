@@ -1107,6 +1107,8 @@ test.group('cbd verify and select --against', () => {
         ['sub', 'mul'].filter((name) => JSON.stringify(map.files).includes(`${name}@0`)),
         ['sub', 'mul'],
       )
+      const varied = invoke(root, 'build', '--variance')
+      assert.match(varied.out.join('\n'), /variance: 2 links not in every recording, over 1 test .*\n {2}tests\/a\.spec\.ts: 2 links in 1 test/)
       // The third run fails: its status is the answer, and no fourth run happens.
       assert.equal(invoke(root, 'collect', '--no-select', '--repeat', '3', '--', node, suite).code, 3)
       assert.equal(readFileSync(count, 'utf8'), '3')

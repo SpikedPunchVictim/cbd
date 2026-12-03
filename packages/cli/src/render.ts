@@ -20,8 +20,7 @@ import type {
   ReachesResult,
   SelectResult,
   StatsResult,
-  TestEntry,
-} from '@spikedpunch/cbd'
+  TestEntry, LinkVariance } from '@spikedpunch/cbd'
 import type { GcResult } from './gc.js'
 
 export const shown = (root: string, path: string): string => {
@@ -160,6 +159,27 @@ export function selectLines(result: SelectResult, root: string): string[] {
   return lines
 }
 
+/** One line per test file: enough to spot an unstable suite. `--format json` names each link. */
+function varianceLines({ compared, links }: LinkVariance, root: string): string[] {
+  const byFile = new Map<string, { links: number; tests: Set<string> }>()
+  for (const { test } of links) {
+    const file = test.file === null ? 'tests with no file' : shown(root, test.file)
+    const at = byFile.get(file) ?? { links: 0, tests: new Set<string>() }
+    byFile.set(file, at)
+    at.links += 1
+    at.tests.add(test.title)
+  }
+  return [
+    compared === 0
+      ? 'variance: no test was recorded more than once, so nothing was compared'
+      : `variance: ${plural(links.length, 'link')} not in every recording, ` +
+        `over ${plural(compared, 'test')} recorded more than once`,
+    ...[...byFile]
+      .sort((a, b) => b[1].links - a[1].links || a[0].localeCompare(b[0]))
+      .map(([file, at]) => `  ${file}: ${plural(at.links, 'link')} in ${plural(at.tests.size, 'test')}`),
+  ]
+}
+
 export function buildLines(result: BuildResult, root: string): string[] {
   return [
     `map ${shown(root, result.path)}: ${plural(result.tests, 'test')}, ` +
@@ -173,6 +193,7 @@ export function buildLines(result: BuildResult, root: string): string[] {
             'tests that ran it are selected on every change. Relocate copies of the source, or ' +
             'exclude generated code.',
         ]),
+    ...(result.variance === undefined ? [] : varianceLines(result.variance, root)),
   ]
 }
 

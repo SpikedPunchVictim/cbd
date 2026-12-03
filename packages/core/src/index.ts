@@ -68,6 +68,7 @@ export {
   type CoverageMap,
   type FunctionEntry,
   type LoadedMap,
+  type LinkVariance,
   type MapBuildOptions,
   type ReachedFunction,
   type ReadGroup,
