@@ -5,6 +5,9 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- A partial update that left out only statically skipped tests now counts as a full one for
+  `maxUpdates` (japa, Jest and mocha say which are skipped).
+
 - **Jest:** a selection that names whole test files now runs those files whole and the rest by name,
   instead of the entire suite.
 

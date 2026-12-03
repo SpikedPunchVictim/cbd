@@ -1041,11 +1041,13 @@ export function createCbd(configured: CbdConfig): Cbd {
           const { selection } = cbd.select({ commit: base })
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
           const declared = new Map<string, Set<string>>()
+          const skipped = new Set<string>()
           for (const record of inputs.flatMap((input) => input.records)) {
             if (record.type !== 'declared') continue
             const titles = declared.get(record.file) ?? new Set()
             for (const title of record.titles) titles.add(title)
             declared.set(record.file, titles)
+            for (const title of record.skipped ?? []) skipped.add(`${record.file}\u0000${title}`)
           }
           const removed = (test: { file: string | null; title: string }): boolean =>
             test.file !== null &&
@@ -1068,9 +1070,11 @@ export function createCbd(configured: CbdConfig): Cbd {
               return fileEdits === undefined ? null : relocateRange(fileEdits, range)
             },
             due,
-            // As `removed`, or a title missing from an edited spec that ran.
+            // As `removed`, or a title missing from an edited spec that ran, or one the
+            // spec skips: a run that left only those out still ran everything.
             (test) =>
               removed(test) ||
+              skipped.has(`${test.file ?? ''}\u0000${test.title}`) ||
               (test.file !== null && changed.has(test.file) && ran.has(test.file)),
             removed,
           )

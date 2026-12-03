@@ -28,6 +28,7 @@ test('ok', () => {})
 `
 
 let declared: string[] = []
+let skippedTitles: string[] = []
 
 /** Runs the spec recording, and returns every test record as `title status`. */
 function record(failSuite: boolean, spec = SPEC, args: string[] = []): string[] {
@@ -58,6 +59,7 @@ run()
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
     const records = parseShard(readFileSync(shard, 'utf8'), shard)
     declared = records.flatMap((entry) => (entry.type === 'declared' ? entry.titles : []))
+    skippedTitles = records.flatMap((entry) => (entry.type === 'declared' ? (entry.skipped ?? []) : []))
     return records
       .flatMap((entry) => (entry.type === 'test' ? [`${entry.title}: ${entry.status}`] : []))
       .sort()
@@ -73,6 +75,7 @@ test('tests cut off by a failing group setup are recorded as failed', () => {
 test('the shard names every declared test, skipped and cut off ones included', () => {
   record(false)
   assert.deepEqual(declared.sort(), ['first', 'later', 'ok', 'static skip', 'under each'])
+  assert.deepEqual(skippedTitles, ['static skip'])
 })
 
 test('tests cut off by a failing suite setup are recorded as failed', () => {

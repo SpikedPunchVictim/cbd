@@ -216,11 +216,17 @@ export function attachCutOff(
 ): void {
   const ended = runner as EndedRunner
   ended.on('end', () => {
-    const byFile = new Map<string, string[]>()
+    const byFile = new Map<string, { titles: string[]; skipped: string[] }>()
     const visit = (suite: Mocha.Suite): void => {
       for (const test of suite.tests) {
         const file = absolute(test.file ?? null)
-        if (file !== null) byFile.set(file, [...(byFile.get(file) ?? []), test.fullTitle()])
+        if (file !== null) {
+          const found = byFile.get(file) ?? { titles: [], skipped: [] }
+          found.titles.push(test.fullTitle())
+          // A filtered-out test is not pending: this is `.skip` or `this.skip()`.
+          if (test.isPending()) found.skipped.push(test.fullTitle())
+          byFile.set(file, found)
+        }
         if (test.state !== undefined || test.isPending() || reported.has(test)) continue
         const grep = ended._grep
         if (grep !== undefined) {
@@ -232,7 +238,7 @@ export function attachCutOff(
       for (const child of suite.suites) visit(child)
     }
     if (ended.suite !== undefined) visit(ended.suite)
-    for (const [file, titles] of byFile) recorder.declared(file, titles)
+    for (const [file, { titles, skipped }] of byFile) recorder.declared(file, titles, skipped)
   })
 }
 

@@ -1110,8 +1110,13 @@ export class Recorder {
   }
 
   /** Name every test `file` declares, whether or not it ran. */
-  declared(file: string, titles: string[]): void {
-    this.#windows.commit({ type: 'declared', file, titles })
+  declared(file: string, titles: string[], skipped: string[] = []): void {
+    this.#windows.commit({
+      type: 'declared',
+      file,
+      titles,
+      ...(skipped.length === 0 ? {} : { skipped }),
+    })
   }
 
   /**

@@ -31,10 +31,12 @@ interface JestBlockLike extends JestTestLike {
   children?: JestBlockLike[]
 }
 
-function titlesIn(node: JestBlockLike): string[] {
-  if (node.children !== undefined) return node.children.flatMap(titlesIn)
+function testsIn(node: JestBlockLike): Array<{ title: string; skipped: boolean }> {
+  if (node.children !== undefined) return node.children.flatMap(testsIn)
   const title = titleOf(node)
-  return title === null ? [] : [title]
+  // `mode` is what the file wrote; a name pattern or `.only` does not change it.
+  const { mode } = node as { mode?: string }
+  return title === null ? [] : [{ title, skipped: mode === 'skip' || mode === 'todo' }]
 }
 
 /** `import()` that survives a CommonJS compile. */
@@ -52,7 +54,7 @@ interface CoreAdapter {
     testStart(title: string, file: string | null): void
     testEnd(title: string, status: 'passed' | 'failed' | 'skipped'): void
     testAbandon(): void
-    declared(file: string, titles: string[]): void
+    declared(file: string, titles: string[], skipped: string[]): void
     noteOpaque(reason: string): void
   }
   inProcessSource(): Promise<unknown>
@@ -159,7 +161,12 @@ class CbdEnvironment extends TestEnvironment {
     if (recorder === null) return
     // Every test of the file is known by now, skipped and filtered ones included.
     if (event.name === 'run_start' && this.#file !== null && state?.rootDescribeBlock) {
-      recorder.declared(this.#file, titlesIn(state.rootDescribeBlock))
+      const tests = testsIn(state.rootDescribeBlock)
+      recorder.declared(
+        this.#file,
+        tests.map((entry) => entry.title),
+        tests.flatMap((entry) => (entry.skipped ? [entry.title] : [])),
+      )
     }
     const test = event.test
     if (event.name === 'test_start') {

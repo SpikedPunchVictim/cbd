@@ -74,8 +74,11 @@ test('the shard names every declared test, skipped ones included', () => {
     `test('top', () => {})\ntest.skip('static skip', () => {})\ntest.todo('later')\n` +
     `describe('group', () => { test('inner', () => {}) })\n`
   let declared: string[] = []
+  let skipped: string[] = []
   completes(spec, ['-t', 'top'], (records) => {
     declared = records.flatMap((entry) => (entry.type === 'declared' ? entry.titles : []))
+    skipped = records.flatMap((entry) => (entry.type === 'declared' ? (entry.skipped ?? []) : []))
   })
   assert.deepEqual(declared.sort(), ['group > inner', 'later', 'static skip', 'top'])
+  assert.deepEqual(skipped.sort(), ['later', 'static skip'])
 })

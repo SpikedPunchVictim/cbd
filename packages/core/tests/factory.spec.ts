@@ -441,6 +441,28 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a run that left out only what the spec skips still counts as a full one', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+      const record = (skipped: string[]): void => {
+        const lines = shardText(commit, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }])
+          .trimEnd()
+          .split('\n')
+        lines.splice(-1, 0, JSON.stringify({ type: 'declared', file: spec, titles: ['adds', 'reads'], skipped }))
+        writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
+        cbd.build({ incremental: true })
+      }
+      record([])
+      assert.equal(loadMap(repo.root, commit).map.carried!.depth, 1)
+      record(['reads'])
+      assert.equal(loadMap(repo.root, commit).map.carried!.depth, 0)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('refresh adds the tests recorded longest ago, and owes nothing for them', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

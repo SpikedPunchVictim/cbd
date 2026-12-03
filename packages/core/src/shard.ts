@@ -356,6 +356,11 @@ export interface ShardDeclared {
   type: 'declared'
   file: string
   titles: string[]
+  /**
+   * Those of `titles` the file itself skips (`test.skip`), as opposed to ones a
+   * filter left out. Only an adapter that can tell the two apart says.
+   */
+  skipped?: string[]
 }
 
 export type ShardRecord =

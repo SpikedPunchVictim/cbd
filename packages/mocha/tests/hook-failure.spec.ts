@@ -119,10 +119,12 @@ test('the shard names every declared test, skipped and filtered-out ones include
       "describe('group', () => {\n  it('inner', () => {})\n})\n",
     ['--grep', 'kept'],
     (_cbd, _write, shard) => {
-      const titles = parseShard(readFileSync(shard, 'utf8'), shard).flatMap((entry) =>
-        entry.type === 'declared' && entry.file.endsWith('db.spec.js') ? entry.titles : [],
+      const declared = parseShard(readFileSync(shard, 'utf8'), shard).flatMap((entry) =>
+        entry.type === 'declared' && entry.file.endsWith('db.spec.js') ? [entry] : [],
       )
+      const titles = declared.flatMap((entry) => entry.titles)
       assert.deepEqual(titles.sort(), ['group inner', 'kept', 'left out', 'static skip'])
+      assert.deepEqual(declared.flatMap((entry) => entry.skipped ?? []), ['static skip'])
     },
   )
 })
