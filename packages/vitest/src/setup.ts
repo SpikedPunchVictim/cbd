@@ -7,7 +7,7 @@
  * With `CBD_SHARD` unset this returns without touching the runner, so the line in a
  * committed config is inert for an ordinary run.
  */
-import { afterAll, afterEach, beforeEach } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest'
 import { installVitest, type VitestHooks } from './install.js'
 
-await installVitest({ beforeEach, afterEach, afterAll } as unknown as VitestHooks)
+await installVitest({ beforeAll, beforeEach, afterEach, afterAll } as unknown as VitestHooks)

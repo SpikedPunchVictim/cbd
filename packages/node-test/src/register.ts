@@ -67,7 +67,21 @@ if (titles !== undefined) {
   }
 }
 
-await installNodeTest({ beforeEach, afterEach, after } as unknown as NodeTestHooks)
+// Only the reporter, in the parent, sees the tests a failing `before` hook cancels.
+// A map recorded without it would silently leave them out.
+const unreported =
+  (process.env.CBD_SHARD ?? '') !== '' &&
+  process.env.NODE_TEST_CONTEXT !== undefined &&
+  process.env.CBD_NODE_TEST_REPORTER === undefined
+if (unreported) {
+  process.stderr.write(
+    'cbd: recording needs the CBD reporter, so nothing was recorded. Add ' +
+      '--test-reporter=spec --test-reporter-destination=stdout ' +
+      '--test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr\n',
+  )
+} else {
+  await installNodeTest({ beforeEach, afterEach, after } as unknown as NodeTestHooks)
+}
 
 /** `--test-isolation=none` is the one mode that runs test files in this process. */
 function isolationNone(argv: string[]): boolean {

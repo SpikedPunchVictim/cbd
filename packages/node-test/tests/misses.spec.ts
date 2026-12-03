@@ -17,6 +17,7 @@ import { realpath } from '@spikedpunch/cbd/adapter'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const register = pathToFileURL(join(packageRoot, 'dist', 'src', 'register.js')).href
+const reporter = pathToFileURL(join(packageRoot, 'dist', 'src', 'reporter.js')).href
 
 interface Project {
   repo: string
@@ -63,7 +64,12 @@ function withProject(rootDir: string, body: (project: Project) => void): void {
       delete env.CBD_SOCKET_DIR
       delete env.NODE_OPTIONS
       delete env.NODE_TEST_CONTEXT
-      const result = spawnSync(process.execPath, ['--import', register, '--test', ...(files ?? [])], {
+      const result = spawnSync(process.execPath, [
+        '--import', register, '--test',
+        '--test-reporter=spec', '--test-reporter-destination=stdout',
+        `--test-reporter=${reporter}`, '--test-reporter-destination=stderr',
+        ...(files ?? []),
+      ], {
         cwd: root,
         env,
         encoding: 'utf8',

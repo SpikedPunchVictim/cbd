@@ -70,6 +70,7 @@ import {
   type ShardSink,
   type ShardTest,
   type ShardTouch,
+  cutOffTest,
 } from './shard.js'
 import type { DriftStats, QueuedSource, Source, V8ScriptCoverage } from './types.js'
 
@@ -1086,6 +1087,20 @@ export class Recorder {
         ...(allDirReads.length === 0 ? {} : { dirReads: allDirReads }),
       }
     })
+    this.#testCount += 1
+  }
+
+  /**
+   * Report a test that never started because a hook failed around it.
+   *
+   * No window is taken: there is nothing to attribute, and whatever ran since the
+   * last boundary belongs to the next take.
+   */
+  testCutOff(title: string, file: string | null = null): void {
+    const key = `${file ?? ''}\u0000${title}`
+    const seen = this.#ordinals.get(key) ?? 0
+    this.#ordinals.set(key, seen + 1)
+    this.#windows.commit(cutOffTest(title, file, seen))
     this.#testCount += 1
   }
 

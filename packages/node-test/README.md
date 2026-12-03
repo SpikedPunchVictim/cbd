@@ -15,8 +15,15 @@ Requires **Node.js 22+**, the core's minimum (the adapter itself needs `TestCont
 ## Setup
 
 ```sh
-node --import @spikedpunch/cbd-node-test/register --test
+node --import @spikedpunch/cbd-node-test/register --test \
+  --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
 ```
+
+Both flags are needed to record. The preload runs in each test file's process; the reporter runs in the
+parent and is the only place that sees the tests a failing `before` hook cancels. Without the
+reporter the preload records nothing and says so. A custom reporter replaces the default one, so
+`spec` keeps the normal output.
 
 With `CBD_SHARD` unset the preload is inert for recording, so the command can be committed and normal
 runs are unaffected. Both ESM and CommonJS test files work.
@@ -24,7 +31,7 @@ runs are unaffected. Both ESM and CommonJS test files work.
 ## Recording and selecting
 
 ```sh
-pnpm exec cbd collect -- node --import @spikedpunch/cbd-node-test/register --test
+pnpm exec cbd collect -- pnpm test   # a script holding the command above
 pnpm exec cbd select
 ```
 
@@ -54,15 +61,8 @@ expects TAP. The cost is one extra process per test file during a subset run.
 - `--test-isolation=none` cannot produce a shard per file or re-execute a child, so the adapter warns
   and records nothing (the existing map stands; a changed file escalates).
 
-A selection that matches no test filters out every test, and `node --test` exits 0 for that. To make it
-fail, add the reporter; it does nothing unless `CBD_SELECTION` is set. A custom reporter replaces the
-default one, so keep the normal output with `spec`:
-
-```sh
-node --import @spikedpunch/cbd-node-test/register --test \
-  --test-reporter=spec --test-reporter-destination=stdout \
-  --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
-```
+A selection that matches no test filters out every test, and `node --test` exits 0 for that. With the
+reporter in the command, such a run fails instead.
 
 ## Notes
 

@@ -214,7 +214,7 @@ export function japaWindowHooks(recorder: Recorder): {
 export function installJapaAdapter(
   emitter: JapaEmitter,
   recorders: readonly Recorder[],
-  options: { correlation?: Correlator } = {},
+  options: { correlation?: Correlator; runner?: JapaRunnerLike } = {},
 ): InstalledAdapter {
   const hooks = recorders.map((recorder) => japaWindowHooks(recorder))
 
@@ -302,12 +302,70 @@ export function installJapaAdapter(
     })
   }
 
+  /**
+   * A failed `setup` drops every test of its group or suite without a test event.
+   * Unreported, they would be absent from the map and never selected again.
+   */
+  const reportCutOff = (tests: readonly JapaDeclaredTest[]): void => {
+    guarded(() => {
+      for (const { options: declared } of tests) {
+        // `isTodo` is only computed when a test executes; a todo has no body.
+        if (declared.isSkipped === true || declared.executor === undefined) continue
+        for (const recorder of recorders) {
+          recorder.testCutOff(declared.title, absolute(declared.meta?.fileName ?? null))
+        }
+      }
+    })
+  }
+  const setupFailed = (node: JapaFailedNode): boolean =>
+    node.errors?.some((error) => error.phase === 'setup') === true
+  const onGroupFailure = (node: JapaFailedNode): void => {
+    if (!setupFailed(node)) return
+    const file = node.meta?.fileName
+    for (const suite of options.runner?.suites ?? []) {
+      for (const entry of suite.stack) {
+        if (!('tests' in entry) || entry.title !== node.title) continue
+        if (file !== undefined && entry.tests.some((t) => t.options.meta?.fileName !== file)) continue
+        reportCutOff(entry.tests)
+      }
+    }
+  }
+  const onSuiteEnd = (node: JapaFailedNode): void => {
+    if (!setupFailed(node)) return
+    for (const suite of options.runner?.suites ?? []) {
+      if (suite.name !== node.name) continue
+      reportCutOff(suite.stack.flatMap((entry) => ('tests' in entry ? entry.tests : [entry])))
+    }
+  }
+
+  emitter.on('group:end', onGroupFailure as JapaListener)
+  emitter.on('suite:end', onSuiteEnd as JapaListener)
   emitter.on('test:start', onTestStart as JapaListener)
   emitter.on('test:end', onTestEnd as JapaListener)
   emitter.on('group:end', onGroupEnd as JapaListener)
   emitter.on('runner:end', finish as JapaListener)
 
   return { recorders, finish }
+}
+
+/** A declared test, as `runner.suites` holds it. */
+export interface JapaDeclaredTest {
+  options: { title: string; isSkipped?: boolean; executor?: unknown; meta?: { fileName?: string } }
+}
+
+/** The part of japa's runner that says which tests were declared. */
+export interface JapaRunnerLike {
+  suites: readonly {
+    name: string
+    stack: readonly (JapaDeclaredTest | { title: string; tests: readonly JapaDeclaredTest[] })[]
+  }[]
+}
+
+interface JapaFailedNode {
+  title?: string
+  name?: string
+  meta?: { fileName?: string }
+  errors?: readonly { phase: string }[]
 }
 
 // ---------------------------------------------------------------------------

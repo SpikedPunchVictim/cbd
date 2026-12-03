@@ -136,6 +136,8 @@ export {
   IncompleteShardError,
   ShardVersionError,
   StringSink,
+  cutOffTest,
+  writeCutOffShard,
   parseShard,
   summarizeShard,
   type ParseShardOptions,

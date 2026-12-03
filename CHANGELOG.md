@@ -8,7 +8,7 @@ until a tag is pushed and the publish workflow runs.
 - **A test that failed at recording is part of every selection until it passes.** The map listed a
   failed test in `nonGreen`, which selection never read, so a selected run could pass while a test
   reaching the changed code was still failing. A subset selection now names these tests
-  (`selection.failed`, and in the emitted selection file), an incremental build carries them forward
+  (`selection.owed`, and in the emitted selection file), an incremental build carries them forward
   (marked `carried`, which `cbd flaky` does not count as a failure at that commit), and an entry is
   dropped once the test passes or its file is deleted. A renamed or deleted test in a file that still
   exists stays listed until a full build.
@@ -24,6 +24,14 @@ until a tag is pushed and the publish workflow runs.
   nearest map knows is still on disk and reported nothing, the build is incremental. `--full` (the
   library's `full`) builds from the shards alone, and `collect --no-select` does so. A run that
   filtered tests inside a spec is not detected; pass `--incremental` for it.
+
+- **Tests cut off by a failing hook are no longer lost.** A failing `before`/`beforeAll`/`setup`
+  drops tests without a test event, so they were absent from the map and no later change selected
+  them. They are now recorded as failed (mocha, Vitest, japa, node:test; Jest already did this).
+- **Breaking: node:test recording requires the CBD reporter.** Only the runner's events show the tests
+  a `before` hook cancels, so without `@spikedpunch/cbd-node-test/reporter` the register module
+  records nothing and says so.
+- **Breaking: `installVitest` needs a `beforeAll` hook** alongside the three it already took.
 
 ## 0.2.0 — 2026-11-20
 

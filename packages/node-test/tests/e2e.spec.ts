@@ -27,6 +27,12 @@ import { parseShard } from '@spikedpunch/cbd/adapter'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const register = pathToFileURL(join(packageRoot, 'dist', 'src', 'register.js')).href
+const reporter = pathToFileURL(join(packageRoot, 'dist', 'src', 'reporter.js')).href
+/** The flags a recording needs: the spec reporter keeps the normal output. */
+const reporting = [
+  '--test-reporter=spec', '--test-reporter-destination=stdout',
+  `--test-reporter=${reporter}`, '--test-reporter-destination=stderr',
+]
 const fixture = join(packageRoot, 'fixture')
 const aFile = join(fixture, 'tests', 'a.test.mjs')
 const bFile = join(fixture, 'tests', 'b.test.mjs')
@@ -46,7 +52,7 @@ function run(dir: string, shard: string, titles?: string[], files: string[] = [a
     env.CBD_SELECTION = selection
   }
   // The fixture deliberately has a failing test; node exits 1 for it.
-  const result = spawnSync(process.execPath, ['--import', register, '--test', ...files], {
+  const result = spawnSync(process.execPath, ['--import', register, '--test', ...reporting, ...files], {
     cwd: fixture,
     env,
     encoding: 'utf8',
@@ -178,7 +184,6 @@ test('selecting a test with subtests still runs its subtests', () => {
   }
 })
 
-const reporter = pathToFileURL(join(packageRoot, 'dist', 'src', 'reporter.js')).href
 
 function runGuarded(titles?: string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-node-test-guard-'))
@@ -200,8 +205,7 @@ function runGuarded(titles?: string[]) {
       [
         '--import', register,
         '--test',
-        '--test-reporter=spec', '--test-reporter-destination=stdout',
-        `--test-reporter=${reporter}`, '--test-reporter-destination=stderr',
+        ...reporting,
         bFile, subFile,
       ],
       { cwd: fixture, env, encoding: 'utf8' },

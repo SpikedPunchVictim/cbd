@@ -112,6 +112,9 @@ export function statusOf(test: { pending?: boolean; state?: string }): TestStatu
   return 'skipped'
 }
 
+/** Tests an `afterEach` reported, so the end of the run does not report them again. */
+const reported = new WeakSet<object>()
+
 /**
  * The hook pair, as a plain object.
  *
@@ -131,7 +134,10 @@ export function mochaWindowHooks(recorder: Recorder): {
     afterEach(this: Mocha.Context): void {
       const test = this.currentTest
       if (test === undefined) return
-      recorder.testEnd(test.fullTitle(), statusOf(test), test.duration)
+      reported.add(test)
+      // No state and not pending: a `beforeEach` threw before the body ran.
+      const status = test.pending !== true && test.state === undefined ? 'failed' : statusOf(test)
+      recorder.testEnd(test.fullTitle(), status, test.duration)
     },
   }
 }
@@ -151,6 +157,7 @@ export function installMochaAdapter(mocha: Mocha, recorder: Recorder): Installed
   mocha.run = ((...args: unknown[]): Mocha.Runner => {
     const runner = run(...args)
     attachGroupEnd(runner, recorder)
+    attachCutOff(runner, recorder)
     return runner
   }) as Mocha['run']
   return {
@@ -187,6 +194,38 @@ export function attachGroupEnd(
           'this shard is incomplete and the build may refuse it.\n',
       )
     }
+  })
+}
+
+/** The parts of a mocha runner that say which declared tests never ran. */
+interface EndedRunner {
+  on(event: 'end', listener: () => void): unknown
+  suite?: Mocha.Suite
+  _grep?: RegExp
+  _invert?: boolean
+}
+
+/**
+ * Reports the tests a run declared and never started: a failing `before` or
+ * `beforeEach` hook, or `--bail`, drops them without an event. Unreported, they
+ * would be absent from the map and no later change would select them.
+ */
+export function attachCutOff(runner: object, recorder: Pick<Recorder, 'testCutOff'>): void {
+  const ended = runner as EndedRunner
+  ended.on('end', () => {
+    const visit = (suite: Mocha.Suite): void => {
+      for (const test of suite.tests) {
+        if (test.state !== undefined || test.isPending() || reported.has(test)) continue
+        const grep = ended._grep
+        if (grep !== undefined) {
+          grep.lastIndex = 0
+          if (grep.test(test.fullTitle()) === (ended._invert === true)) continue
+        }
+        recorder.testCutOff(test.fullTitle(), absolute(test.file ?? null))
+      }
+      for (const child of suite.suites) visit(child)
+    }
+    if (ended.suite !== undefined) visit(ended.suite)
   })
 }
 

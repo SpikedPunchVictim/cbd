@@ -386,6 +386,41 @@ export interface ShardSink {
   reset?(): void
 }
 
+/**
+ * A test the runner declared and never ran, because a hook failed around it. It is
+ * failed with no window, so a build keeps it selected until a run reports it.
+ */
+export function cutOffTest(title: string, file: string | null, ordinal = 0): ShardTest {
+  return {
+    type: 'test',
+    title,
+    file,
+    ...(ordinal === 0 ? {} : { ordinal }),
+    status: 'failed',
+    durationMs: 0,
+    touches: {},
+  }
+}
+
+/**
+ * A whole shard of cut-off tests, for a process that observes a run without
+ * recording it (the parent of `node --test`).
+ */
+export function writeCutOffShard(path: string, commit: string, tests: ShardTest[]): void {
+  const now = new Date().toISOString()
+  const header: ShardHeader = {
+    type: 'shard',
+    version: SHARD_VERSION,
+    commit,
+    pid: process.pid,
+    startedAt: now,
+  }
+  const footer: ShardFooter = { type: 'end', tests: tests.length, finishedAt: now }
+  const sink = new FileSink(path)
+  sink.reset()
+  for (const record of [header, ...tests, footer]) sink.append(JSON.stringify(record))
+}
+
 export class FileSink implements ShardSink {
   #path: string
   constructor(path: string) {

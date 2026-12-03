@@ -2,7 +2,9 @@
  * `@spikedpunch/cbd-node-test` — the `node:test` integration point is the preload.
  *
  * ```sh
- * node --import @spikedpunch/cbd-node-test/register --test
+ * node --import @spikedpunch/cbd-node-test/register --test \
+ *   --test-reporter=spec --test-reporter-destination=stdout \
+ *   --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
  * ```
  *
  * With `CBD_SHARD` unset the preload is inert for recording, so the flag can live

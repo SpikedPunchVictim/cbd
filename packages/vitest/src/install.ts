@@ -44,9 +44,10 @@ export interface VitestHookContext {
 
 /** The runner's registration functions, as the consumer's Vitest provides them. */
 export interface VitestHooks {
+  beforeAll(fn: (...args: never[]) => void): unknown
   beforeEach(fn: (context: VitestHookContext) => void): unknown
   afterEach(fn: (context: VitestHookContext) => void): unknown
-  afterAll(fn: () => void): unknown
+  afterAll(fn: (...args: never[]) => void): unknown
 }
 
 interface VitestWorkerScope {
@@ -118,6 +119,14 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
   let open = 0
   let refused = false
 
+  /** The tests Vitest means to run, read before any hook of the file can fail. */
+  let declared: VitestTaskLike[] = []
+  // The empty pattern is for Vitest 4+, which requires one before it passes the
+  // suite second; Vitest 3 passes the suite first.
+  hooks.beforeAll(function ({}: object) {
+    declared = runnable(suiteIn(arguments))
+  } as (...args: never[]) => void)
+
   hooks.beforeEach((context) => {
     const task = context.task
     // A statically skipped test opens no window: there is nothing to record.
@@ -165,6 +174,14 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
     // so overlapping windows can never silently become a map. The source is still
     // closed (outside every window) so a recording run leaves no handle behind.
     if (!refused) {
+      // A test that never started was cut off by a failing hook. Without a record
+      // it would be absent from the map and no later change would select it.
+      for (const task of declared) {
+        const title = titleOf(task)
+        if (title === null || opened.has(task)) continue
+        if (wanted !== null && !wanted.has(title)) continue
+        recorder.testCutOff(title, absolute(fileOf(task) ?? file ?? null))
+      }
       // Outside every test window: the source fetches generated script text for
       // transformed modules before the table is finalized (`cbd-x2j`).
       await recorder.runEnd()
@@ -173,6 +190,22 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
     stopReads?.()
     stopProcesses?.()
   })
+}
+
+interface VitestNodeLike extends VitestTaskLike {
+  type?: string
+  tasks?: VitestNodeLike[]
+}
+
+function suiteIn(args: IArguments): VitestNodeLike | undefined {
+  return Array.from(args as ArrayLike<VitestNodeLike | undefined>).find((arg) =>
+    Array.isArray(arg?.tasks),
+  )
+}
+
+function runnable(node: VitestNodeLike | undefined): VitestNodeLike[] {
+  if (node === undefined || node.mode === 'skip' || node.mode === 'todo') return []
+  return node.tasks === undefined ? [node] : node.tasks.flatMap(runnable)
 }
 
 /** The map keys are realpaths, and Vitest reports the path it was given. */

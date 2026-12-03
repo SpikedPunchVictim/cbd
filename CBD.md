@@ -581,10 +581,12 @@ time; a missing one is a missed test.
 
 ### 7.2 node:test (`@spikedpunch/cbd-node-test`)
 
-**Implemented.** One preload:
+**Implemented.** A preload and a reporter:
 
 ```sh
-node --import @spikedpunch/cbd-node-test/register --test
+node --import @spikedpunch/cbd-node-test/register --test \
+  --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
 ```
 
 With `CBD_SHARD` unset the preload is inert for recording, so the flag can be committed. node:test
@@ -611,18 +613,13 @@ already set is left alone, with a warning: running more tests than selected is t
 `--test-isolation=none` cannot re-execute a child or record per file, so the adapter warns and
 records nothing (the old map stands; a changed file escalates).
 
-A selection that matches no test filters out every test and `node --test` exits 0, so the run should
-also use the reporter `@spikedpunch/cbd-node-test/reporter`. The parent runner never loads the
-preload, so the check is a reporter, which does run there: with `CBD_SELECTION` set and no test passed
-or failed (suites, skipped tests and the runner's per-file entries do not count), it writes a message
-to stderr and sets a failing exit code. A custom reporter replaces the default one, so keep the normal
-output with `spec`:
-
-```sh
-node --import @spikedpunch/cbd-node-test/register --test \
-  --test-reporter=spec --test-reporter-destination=stdout \
-  --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
-```
+The reporter is required to record. A failing `before` hook cancels tests without calling any hook
+in the child, so only the parent runner's events name them; the reporter writes them to a shard of
+their own as failed. Loading it sets a variable the children inherit, and the preload records nothing
+without it. It also fails a selected run in which nothing ran: a selection that matches no test
+filters out every test and `node --test` exits 0, so with `CBD_SELECTION` set and no test passed or
+failed (suites, skipped tests and the runner's per-file entries do not count) it writes a message to
+stderr and sets a failing exit code. A custom reporter replaces the default one, hence `spec`.
 
 ### 7.3 Vitest (`@spikedpunch/cbd-vitest`)
 

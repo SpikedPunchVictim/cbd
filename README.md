@@ -230,7 +230,7 @@ pnpm add -D @spikedpunch/cbd @spikedpunch/cbd-cli @spikedpunch/cbd-node-test
 // package.json
 {
   "scripts": {
-    "test": "node --import @spikedpunch/cbd-node-test/register --test"
+    "test": "node --import @spikedpunch/cbd-node-test/register --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr"
   }
 }
 ```

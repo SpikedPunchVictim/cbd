@@ -86,6 +86,7 @@ import {
   installJapaAdapter,
   type JapaConfigLike,
   type JapaEmitter,
+  type JapaRunnerLike,
 } from './adapter.js'
 import { guardNarrowed, narrowFiles } from './narrow.js'
 
@@ -118,6 +119,7 @@ export interface CbdOptions {
 export interface JapaPluginApi {
   config: JapaConfigLike
   emitter: JapaEmitter
+  runner?: JapaRunnerLike
 }
 
 /**
@@ -420,7 +422,7 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // The parameter is japa's own PluginFn shape; the cast is the two fields this
     // adapter reads. It is confined to this boundary on purpose: everything below
     // works against the structural types, and the public signature is the runner's.
-    const { config, emitter } = japa as unknown as JapaPluginApi
+    const { config, emitter, runner } = japa as unknown as JapaPluginApi
     if (options.enabled === false) return
 
     // A preload that already started recording wins over the shard named here: the
@@ -441,7 +443,10 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
       installJapaAdapter(
         emitter,
         session.recorders,
-        session.correlator === undefined ? {} : { correlation: session.correlator },
+        {
+          ...(runner === undefined ? {} : { runner }),
+          ...(session.correlator === undefined ? {} : { correlation: session.correlator }),
+        },
       )
     }
 
