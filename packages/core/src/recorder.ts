@@ -57,7 +57,7 @@ import { scriptPrefilter, type ScanOptions } from './normalize.js'
 import { withoutReadTracking } from './read-tracker.js'
 import { activateRecordSink } from './record.js'
 import { hashEnvValue } from './env.js'
-import { createRelocator } from './relocate.js'
+import { canonicalRules, createRelocator, type RelocationRule } from './relocate.js'
 import { sourceMapUrlOf } from './source-maps.js'
 import {
   SHARD_VERSION,
@@ -642,6 +642,7 @@ export class Recorder {
   #role: 'service' | undefined
   #now: () => number
   #testCount = 0
+  #relocate: RelocationRule[]
   #loadCaptured = false
   #open:
     | ({ title: string; file: string | null; startedAt: number; ordinal?: number } & TestRefDetail)
@@ -706,6 +707,8 @@ export class Recorder {
     this.#granularity = options.granularity ?? 'test'
 
     const scan = options.scan ?? {}
+    // Canonical now: a deployed copy may be gone by build time.
+    this.#relocate = canonicalRules(scan.relocate ?? [])
     const source = options.source
     this.#source = source
     // Projection only: no file is read and no position is resolved here. The
@@ -840,6 +843,7 @@ export class Recorder {
       pid: this.#pid,
       startedAt: new Date(this.#now()).toISOString(),
       ...(this.#role === undefined ? {} : { role: this.#role }),
+      ...(this.#relocate.length === 0 ? {} : { relocate: this.#relocate }),
     })
   }
 
@@ -902,6 +906,7 @@ export class Recorder {
     this.#windows.commit({
       type: 'loadReads',
       file: spec.file,
+      import: true,
       ...(spec.reads.size === 0 ? {} : { reads: [...spec.reads].sort() }),
       ...(spec.dirReads.size === 0 ? {} : { dirReads: [...spec.dirReads].sort() }),
       ...(spec.env.size === 0 ? {} : { env }),

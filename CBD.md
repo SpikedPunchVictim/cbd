@@ -294,6 +294,13 @@ Input: one `RawSnapshot` per source. Output: `Touches` — a set of `(file, func
    copy is the same tree — and is applied after a map has already done the work. Order is map →
    relocate → include/exclude. A rule assumes the copy was built from the checkout; a stale copy
    over-selects, which is the acceptable direction.
+
+   Each shard header records the rules in force where it was recorded, and the build applies them to
+   that shard (before any given to the build), so lanes running different copies build together. If
+   the map still holds executed code at a path git ignores (a copy no rule covers, generated code),
+   no diff can report a change to it: the build marks the tests that ran it `opaque`, selecting them
+   on every in-scope change, and names the files (`BuildResult.ignoredCode`). Copies outside the
+   repository are not detected.
 4. **Name the function stably.** The key must survive edits elsewhere in the file, so it is not a
    line number. Use `name@ordinal`: the function's name (V8's `functionName`, or the nearest
    enclosing named function plus `>anon`) plus its ordinal among same-named functions in that file.
@@ -766,6 +773,7 @@ source changes.
 | a changed file is in the map, and a hunk has **any line** outside every function (imports, top-level constants, class field initializers) | every test that touched the file, **plus every test in the process that evaluated the module body** (`@load`/`@teardown`); `mode: all` when the map has no such attribution |
 | a changed function in the map **also executed at load** (its key is in `@load`) | its tests, **plus every test in the process that loaded the module** (`@load` observers); `mode: all` when the map has no such attribution. `@teardown` is excluded: it runs after the tests and cannot feed them |
 | a changed file a test **read**, or an entry **added, deleted, renamed, copied or retyped** under a directory a test **listed** | the tests that read it or listed the directory, with reason `read`; composes with the function and test-file rules. Editing the **contents** of an entry that is already listed does not reach the lister — that dependency is `reads` (in-process) or `recordOpaque` (a spawned scan), and the listing still counts as an answer so the file does not escalate as never-seen. A **code file** (`.ts .tsx .js .jsx .mjs .cjs .mts .cts .vue .svelte .astro`) the map never saw is **not** answered by a read: it reaches the never-seen rule below, and the read reason is kept |
+| a changed **non-code** file was read, or an entry added under a directory listed, **while a spec file was importing** | `mode: all`, reason `load-read`: the file can define tests no map knows. `testFilePolicy` does not apply |
 | a test declared an **opaque** dependency (`recordOpaque`) and any in-scope file changed | that test is selected, with reason `opaque` |
 | a changed file — or anything under a changed directory — is marked `partial` by an incremental map | `mode: all`, reason `partial` — the evidence could not be carried |
 | a changed file is in the map but no test touched it | nothing selected; reported as `untested` |
@@ -803,8 +811,15 @@ A **changed config file** forces `mode: all` before `include` is consulted. The 
 the old `include`, `alwaysAll`, `alwaysSelect` and policies, so it cannot answer for a selection
 whose rules have changed; the file is often outside `include`, and reporting it as merely ignored
 was wrong (`cbd-73r.3`). The comparison follows real paths (a symlinked or differently-cased config
-is the same file), and a config outside `--root` is checked with a targeted git query because the
-relative diff cannot see it.
+is the same file), and a config outside `--root` is checked with a targeted git query against the
+map's commit.
+
+**The diff covers the repository, not only `--root`.** A project root in a monorepo imports sibling
+packages, and their paths are in the map. A change outside the root counts when the map connects to
+it: a file it has evidence for, anything in a sibling directory it has evidence under (a new file
+there, or its `package.json`), and a dependency manifest or lockfile in a directory above the root.
+Everything else is another project's change and is left out. An `include` is relative to the root,
+so a sibling it does not name stays out of scope.
 
 **Reads are a dependency without execution.** A test that greps a source file, lists a directory or
 runs `tsc` over a declaration executes none of it, so coverage has no edge to draw. The adapters
@@ -1075,7 +1090,7 @@ export type Reason =
   | { kind: 'read'; file: string; tests: number[] }
   | { kind: 'resolution'; file: string; tests: number[] }
   | { kind: 'always'; tests: number[] }
-  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
+  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
 ```
 
 ### 8.5 Other queries

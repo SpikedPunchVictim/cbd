@@ -88,6 +88,7 @@ export interface ResolvedShard {
     env?: Record<string, string>
     opaque?: string[]
     bucket?: true
+    import?: true
   }>
   /**
    * Files whose generated text the recording could not produce.
@@ -458,7 +459,11 @@ export function resolveShard(input: ShardInput, options: ResolveOptions = {}): R
     functionRows,
   )
 
-  const relocate = createRelocator(options.scan?.relocate ?? [])
+  // The rules the shard was recorded under come first: they describe its tree.
+  const relocate = createRelocator([
+    ...(header.relocate ?? []),
+    ...(options.scan?.relocate ?? []),
+  ])
   const include = options.scan?.include
   const exclude = options.scan?.exclude
   /**
@@ -488,6 +493,7 @@ export function resolveShard(input: ShardInput, options: ResolveOptions = {}): R
     ...(record.env === undefined ? {} : { env: record.env }),
     ...(record.opaque === undefined ? {} : { opaque: record.opaque }),
     ...(record.bucket === true ? { bucket: true as const } : {}),
+    ...(record.import === true ? { import: true as const } : {}),
   }))
   const cache = options.cache ?? new FileCache()
 

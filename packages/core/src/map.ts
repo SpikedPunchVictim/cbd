@@ -89,6 +89,11 @@ export interface ReadGroup {
   dirReads: string[]
 }
 
+export interface ImportReads {
+  reads: string[]
+  dirReads: string[]
+}
+
 export interface CoverageMap {
   version: number
   commit: string
@@ -121,6 +126,8 @@ export interface CoverageMap {
    * them; use `testsReading` / `testsListing` instead of indexing those directly.
    */
   readGroups?: ReadGroup[]
+  /** Files read, and directories listed, while a spec file was importing. */
+  importReads?: ImportReads
   /**
    * Tests owed a run, by identity alone. Every subset selection names them until a
    * recording shows them passing.
@@ -410,6 +417,8 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
   const reads = new Map<string, Set<number>>()
   const dirReads = new Map<string, Set<number>>()
   const readGroups: ReadGroup[] = []
+  const importReads = new Set<string>()
+  const importDirs = new Set<string>()
   const opaque = new Map<string, Set<number>>()
   const failedTests = new Map<string, { file: string | null; title: string; ordinal?: number }>()
   const included: string[] = []
@@ -615,6 +624,11 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     const shardReads = new Set<string>()
     const shardDirReads = new Set<string>()
     for (const record of resolved.loadReads) {
+      // Noted before attribution: a spec that defined no test still read these.
+      if (record.import === true) {
+        for (const path of record.reads) for (const kept of readPaths(path)) importReads.add(kept)
+        for (const dir of record.dirReads) for (const kept of dirPaths(dir)) importDirs.add(kept)
+      }
       let targets = allTests
       let wholeShard = true
       if (record.file !== null) {
@@ -770,6 +784,7 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     reads: indexed(reads),
     dirReads: indexed(dirReads),
     ...(readGroups.length === 0 ? {} : { readGroups }),
+    ...importReadsField(importReads, importDirs),
     ...(opaque.size === 0 ? {} : { opaque: indexed(opaque) }),
     // A test that failed in one shard and passed in another is in the map as green.
     ...(nonGreen.length === 0 ? {} : { nonGreen }),
@@ -1186,6 +1201,10 @@ export function carryMap(
     reads: merge(next.reads, readByTest),
     dirReads: merge(next.dirReads, dirByTest),
     ...(readGroups.length === 0 ? {} : { readGroups }),
+    ...importReadsField(
+      [...(next.importReads?.reads ?? []), ...(base.importReads?.reads ?? [])],
+      [...(next.importReads?.dirReads ?? []), ...(base.importReads?.dirReads ?? [])],
+    ),
     load: next.load,
     between: next.between,
     teardown: next.teardown,
@@ -1285,6 +1304,14 @@ const mapRef = (root: string, ref: TouchRef, to: (root: string, path: string) =>
   ref[3],
 ]
 
+function importReadsField(
+  reads: Iterable<string>,
+  dirReads: Iterable<string>,
+): { importReads?: ImportReads } {
+  const field = { reads: [...new Set(reads)].sort(), dirReads: [...new Set(dirReads)].sort() }
+  return field.reads.length === 0 && field.dirReads.length === 0 ? {} : { importReads: field }
+}
+
 function mapPaths(
   map: CoverageMap,
   root: string,
@@ -1350,6 +1377,14 @@ function mapPaths(
             reads: group.reads.map((file) => to(root, file)),
             dirReads: group.dirReads.map((dir) => to(root, dir)),
           })),
+        }),
+    ...(map.importReads === undefined
+      ? {}
+      : {
+          importReads: {
+            reads: map.importReads.reads.map((file) => to(root, file)),
+            dirReads: map.importReads.dirReads.map((dir) => to(root, dir)),
+          },
         }),
     seen: map.seen.map((file) => to(root, file)),
   }

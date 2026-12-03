@@ -84,7 +84,9 @@ The core does not run a suite. Two things feed it:
 
    The instrument answers `take` requests over the socket named by `CBD_SOCKET_DIR`. The japa adapter
    records it automatically when that variable is present. Deployed copies can be mapped back to the
-   checkout with `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO`.
+   checkout with `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO`; set them where the run records and each
+   shard carries its own rule, so several lanes build together. Tests that ran code git ignores are
+   selected on every change.
 
 State lives under `.cbd/` by default: `shards/<run>.ndjson` and `maps/<commit>/map.json`.
 

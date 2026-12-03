@@ -46,6 +46,7 @@
  */
 import { appendFileSync, writeFileSync } from 'node:fs'
 import type { DriftStats } from './types.js'
+import type { RelocationRule } from './relocate.js'
 
 export const SHARD_VERSION = 3
 
@@ -144,6 +145,12 @@ export interface ShardHeader {
    * the service's module state (`cbd-0na.2`). Absent means a test process.
    */
   role?: 'service'
+  /**
+   * The relocation rules in force where this shard was recorded, `from` already
+   * canonical. The build applies them to this shard alone, so lanes that run
+   * different copies of the tree can be built together.
+   */
+  relocate?: RelocationRule[]
 }
 
 export interface ShardTest {
@@ -262,6 +269,11 @@ export interface ShardLoadReads {
    * to every test in the shard.
    */
   bucket?: true
+  /**
+   * Set on a spec's import phase. A data file read then can define which tests
+   * exist, so a change to it can add one that no map knows about.
+   */
+  import?: true
 }
 
 /**

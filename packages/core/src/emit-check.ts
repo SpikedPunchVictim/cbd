@@ -308,7 +308,12 @@ export function moduleScopeUnchangedFiles(input: EmitCheckInput): {
   let fromMap: Map<string, Change> | undefined
   const sinceMap = (): Map<string, Change> => {
     fromMap ??= new Map(
-      changesSince({ root: input.root, since: input.mapCommit!, worktree: input.worktree }).map((c) => [
+      changesSince({
+        root: input.root,
+        since: input.mapCommit!,
+        worktree: input.worktree,
+        outsideRoot: true,
+      }).map((c) => [
         join(input.root, c.path),
         c,
       ]),

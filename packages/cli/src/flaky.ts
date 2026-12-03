@@ -169,6 +169,7 @@ export function findFlaky(options: FlakyOptions): FlakyResult {
           since: before.commit,
           to: after.commit,
           worktree: false,
+          outsideRoot: true,
         }).map((change) => resolve(options.root, change.path)),
       )
     } catch {

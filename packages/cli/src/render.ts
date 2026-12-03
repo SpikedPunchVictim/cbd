@@ -148,6 +148,13 @@ export function buildLines(result: BuildResult, root: string): string[] {
     `map ${shown(root, result.path)}: ${plural(result.tests, 'test')}, ` +
       `${plural(result.files, 'file')} from ${plural(result.shards.length, 'shard')} ` +
       `(${size(result.bytes)})`,
+    ...(result.ignoredCode === undefined
+      ? []
+      : [
+          `warning: ran code in ${plural(result.ignoredCode.length, 'file')} git ignores ` +
+            `(first: ${result.ignoredCode[0]!}); the tests that ran it are selected on every ` +
+            'change. Relocate copies of the source, or exclude generated code.',
+        ]),
   ]
 }
 

@@ -336,7 +336,7 @@ example. An entry naming a test the map does not know forces a full run and warn
 | `CBD_COMMIT` | adapters | The commit the recording belongs to. Defaults to `unknown`. |
 | `CBD_SELECTION` | adapters | A JSON file `{ "titles": string[] }`; the run is narrowed to those tests. |
 | `CBD_SOCKET_DIR` | instrument, japa | Directory of the instrumented service's socket; declares that a service should be recorded. |
-| `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO` | build | Map a deployed copy's paths back to the checkout. |
+| `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO` | adapters, build | Map a deployed copy's paths back to the checkout. Each shard keeps the rule it was recorded under. |
 | `CBD_INCLUDE_SELF` | adapters | `1` keeps CBD's own code in the map when CBD records its own suites (dogfooding). Off by default. |
 | `CBD_SNAPSHOT_MS` | instrument | Periodic snapshot interval in milliseconds; `0` disables it. |
 

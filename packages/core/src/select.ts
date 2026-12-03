@@ -41,6 +41,7 @@ export type AllWhy =
   | 'stale-map'
   | 'no-map'
   | 'test-file'
+  | 'load-read'
   | 'always-unknown'
   | 'config-changed'
   | 'resolution'
@@ -831,6 +832,20 @@ export function select(
         for (const index of tests) selected.add(index)
         reasons.push({ kind: 'read', file: path, tests })
       }
+    }
+
+    // A data file read while a spec was importing can be a table of cases, so an
+    // edit can add a test no map knows, in a test file that did not change. Code is
+    // left to coverage, since a loader reads every module it imports.
+    const atImport = map.importReads
+    if (
+      atImport !== undefined &&
+      !CODE_EXTENSION.test(path) &&
+      (atImport.reads.includes(path) ||
+        (namesChanged && atImport.dirReads.some((dir) => isUnder(path, dir))))
+    ) {
+      forceAll('load-read', path)
+      continue
     }
 
     // Rule 3 — a test file whose tests the registry can name. Under the default

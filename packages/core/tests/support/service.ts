@@ -38,6 +38,19 @@ export interface RunningService {
   stop(): void
 }
 
+// Many specs launch a service and only stop it, so the folders made here are
+// removed when the suite exits.
+const created = new Set<string>()
+process.once('exit', () => {
+  for (const dir of created) rmSync(dir, { recursive: true, force: true })
+})
+
+function socketDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-service-'))
+  created.add(dir)
+  return dir
+}
+
 export function launchService(env: NodeJS.ProcessEnv = {}): RunningService {
   // Three cases, and the second is the one that bites. A plain call gets a fresh
   // temp directory. A caller that passes `CBD_SOCKET_DIR` owns that directory —
@@ -47,7 +60,7 @@ export function launchService(env: NodeJS.ProcessEnv = {}): RunningService {
   // variable absent and then a `?? dir` would quietly set it again, so it has to be
   // handled rather than defaulted.
   const inert = 'CBD_SOCKET_DIR' in env && env.CBD_SOCKET_DIR === undefined
-  const dir = inert ? mkdtempSync(join(tmpdir(), 'cbd-service-')) : (env.CBD_SOCKET_DIR ?? mkdtempSync(join(tmpdir(), 'cbd-service-')))
+  const dir = inert ? socketDir() : (env.CBD_SOCKET_DIR ?? socketDir())
 
   const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
   if (inert) delete childEnv.CBD_SOCKET_DIR

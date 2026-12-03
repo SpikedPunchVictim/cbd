@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { createCbd, loadConfig, type BuildOptions, type Cbd } from '@spikedpunch/cbd'
-import { realpath } from '@spikedpunch/cbd/adapter'
+import { realpath, scanFromEnv } from '@spikedpunch/cbd/adapter'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const register = pathToFileURL(join(packageRoot, 'dist', 'src', 'register.js')).href
@@ -26,7 +26,8 @@ interface Project {
   write(path: string, content: string): void
   commit(): string
   /** Records the named test files (default: all) into a fresh shard directory. */
-  record(files?: string[]): void
+  /** `keep` adds to the shards of the previous run, as a second lane would. */
+  record(files?: string[], keep?: boolean): void
   build(options?: BuildOptions): void
   cbd(): Cbd
 }
@@ -50,9 +51,9 @@ function withProject(rootDir: string, body: (project: Project) => void): void {
       git('commit', '-q', '-m', 'step')
       return git('rev-parse', 'HEAD').trim()
     },
-    record(files) {
+    record(files, keep) {
       const shards = join(root, '.cbd', 'shards')
-      rmSync(shards, { recursive: true, force: true })
+      if (keep !== true) rmSync(shards, { recursive: true, force: true })
       mkdirSync(shards, { recursive: true })
       const env: NodeJS.ProcessEnv = {
         ...process.env,
@@ -165,6 +166,58 @@ test.group('misses', () => {
     })
   })
 
+  test('a change in a sibling package that a test imports runs that test', () => {
+    withProject('packages/a', (project) => {
+      project.write('packages/a/cbd.config.json', '{}\n')
+      project.write('packages/b/src/x.js', 'export function x() {\n  return 1\n}\n')
+      project.write(
+        'packages/a/test/x.test.js',
+        spec("import {x} from '../../b/src/x.js'", "test('uses x', () => assert.equal(x(), 1))"),
+      )
+      project.commit()
+      project.record()
+      project.build()
+      project.write('packages/b/src/x.js', 'export function x() {\n  return 2\n}\n')
+      assertRuns(project, 'uses x')
+    })
+  })
+
+  test('only changes outside the root that the tests are connected to count', () => {
+    withProject('packages/a', (project) => {
+      project.write('packages/a/cbd.config.json', '{}\n')
+      project.write('packages/a/src/own.js', 'export function own() {\n  return 1\n}\n')
+      project.write('packages/b/src/x.js', 'export function x() {\n  return 1\n}\n')
+      project.write('packages/b/package.json', '{"type":"module"}\n')
+      project.write('packages/c/src/y.js', 'export function y() {\n  return 1\n}\n')
+      project.write(
+        'packages/a/test/x.test.js',
+        spec("import {x} from '../../b/src/x.js'", "test('uses x', () => assert.equal(x(), 1))"),
+      )
+      project.write(
+        'packages/a/test/own.test.js',
+        spec("import {own} from '../src/own.js'", "test('uses own', () => assert.equal(own(), 1))"),
+      )
+      project.commit()
+      project.record()
+      project.build()
+
+      // A package no test touches, edited or new, is not this project's change.
+      project.write('packages/c/src/y.js', 'export function y() {\n  return 2\n}\n')
+      project.write('packages/c/src/new.js', 'export const z = 1\n')
+      const quiet = project.cbd().select()
+      assert.equal(quiet.selection.mode, 'subset')
+      assert.deepEqual(quiet.selected, [])
+
+      // A new file beside code a test runs, or a dependency manifest above the
+      // root, can change what the tests load.
+      project.write('packages/b/src/new.js', 'export const w = 1\n')
+      assertRuns(project, 'uses x')
+      rmSync(join(project.root, '../b/src/new.js'))
+      project.write('pnpm-lock.yaml', 'lockfileVersion: 9\n')
+      assertRuns(project, 'uses own')
+    })
+  })
+
   test('a plain build of an incomplete run keeps the tests that did not run reachable', () => {
     withProject('.', (project) => {
       seed(project)
@@ -244,6 +297,113 @@ test.group('misses', () => {
       // An unrelated edit: the still-failing test has to run all the same.
       project.write('src/unrelated.js', 'export function one() {\n  return +1\n}\n')
       assertRuns(project, 'conf sum')
+    })
+  })
+
+  test('a test added through a data file runs', () => {
+    withProject('.', (project) => {
+      seed(project)
+      project.write('test/cases.json', '[[1,2,3],[2,2,4]]\n')
+      project.write(
+        'test/table.test.js',
+        spec(
+          "import {readFileSync} from 'node:fs'\nimport {add} from '../src/math.js'",
+          "for (const [a, b, sum] of JSON.parse(readFileSync(new URL('./cases.json', import.meta.url))))",
+          '  test(`add ${a} ${b}`, () => assert.equal(add(a, b), sum))',
+        ),
+      )
+      project.commit()
+      project.record()
+      project.build()
+      project.write('test/cases.json', '[[1,2,3],[2,2,4],[5,5,11]]\n')
+      assertRuns(project, 'add 5 5')
+    })
+  })
+
+  test('only a data file read while a test file loads runs everything', () => {
+    withProject('.', (project) => {
+      seed(project)
+      project.write('src/other.js', 'export function one() {\n  return 1\n}\n')
+      project.write('test/expected.json', '[1]\n')
+      project.write(
+        'test/inside.test.js',
+        spec(
+          "import {readFileSync} from 'node:fs'\nimport {one} from '../src/other.js'",
+          "test('one', () => assert.equal(one(), JSON.parse(readFileSync(new URL('./expected.json', import.meta.url)))[0]))",
+        ),
+      )
+      project.commit()
+      project.record()
+      project.build()
+      project.write('test/expected.json', '[1, 2]\n')
+      const read = project.cbd().select()
+      assert.equal(read.selection.mode, 'subset')
+      assert.deepEqual(read.selected.map((entry) => entry.title), ['one'])
+      project.write('test/expected.json', '[1]\n')
+      project.write('src/other.js', 'export function one() {\n  return 2 - 1\n}\n')
+      const edited = project.cbd().select()
+      assert.equal(edited.selection.mode, 'subset')
+      assert.deepEqual(edited.selected.map((entry) => entry.title), ['one'])
+    })
+  })
+
+  test('a test running a second relocated copy of the source runs when the source changes', () => {
+    withProject('.', (project) => {
+      seed(project, { include: ['src/**', 'test/**', 'lanes/**'] })
+      for (const lane of ['1', '2']) {
+        project.write(`lanes/${lane}/src/math.js`, MATH)
+        project.write(
+          `test/lane${lane}.test.js`,
+          spec(
+            `import {add} from '../lanes/${lane}/src/math.js'`,
+            `test('through lane ${lane}', () => assert.equal(add(1, 1), 2))`,
+          ),
+        )
+      }
+      project.commit()
+      project.record()
+      // One rule is all `CBD_RELOCATE_FROM`/`TO` can express today.
+      project.build({
+        scan: {
+          ...scanFromEnv(),
+          relocate: [{ from: join(project.root, 'lanes/1'), to: project.root }],
+        },
+      })
+      project.write('src/math.js', MATH.replace('a + b', 'b + a'))
+      assertRuns(project, 'through lane 2')
+    })
+  })
+
+  test('lanes recorded with their own relocation rule need none at build', () => {
+    withProject('.', (project) => {
+      seed(project, { include: ['src/**', 'test/**', 'lanes/**'] })
+      for (const lane of ['1', '2']) {
+        project.write(`lanes/${lane}/src/math.js`, MATH)
+        project.write(
+          `test/lane${lane}.test.js`,
+          spec(
+            `import {add} from '../lanes/${lane}/src/math.js'`,
+            `test('through lane ${lane}', () => assert.equal(add(1, 1), 2))`,
+          ),
+        )
+      }
+      project.write('docs/notes.md', 'one\n')
+      project.commit()
+      for (const lane of ['1', '2']) {
+        process.env.CBD_RELOCATE_FROM = join(project.root, 'lanes', lane)
+        process.env.CBD_RELOCATE_TO = project.root
+        try {
+          project.record([`test/lane${lane}.test.js`], lane === '2')
+        } finally {
+          delete process.env.CBD_RELOCATE_FROM
+          delete process.env.CBD_RELOCATE_TO
+        }
+      }
+      const built = project.cbd().build()
+      assert.equal(built.ignoredCode, undefined)
+      project.write('src/math.js', MATH.replace('a + b', 'b + a'))
+      const titles = project.cbd().select().selected.map((entry) => entry.title).sort()
+      assert.deepEqual(titles, ['through lane 1', 'through lane 2'])
     })
   })
 

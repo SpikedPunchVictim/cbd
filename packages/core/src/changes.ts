@@ -12,6 +12,7 @@
  * over-selects and is safe. This one does not.
  */
 import { execFileSync } from 'node:child_process'
+import { posix } from 'node:path'
 
 export interface LineRange {
   /** 1-based, inclusive, in the MAP COMMIT's coordinates. */
@@ -104,6 +105,11 @@ export interface ChangesOptions {
   worktree?: boolean
   /** Run git for real, or return nothing. Injected so tests need no repository. */
   exec?: (args: string[]) => string
+  /**
+   * Report the whole repository's changes, those outside `root` as `../` paths.
+   * Without it the answer stops at `root`.
+   */
+  outsideRoot?: boolean
 }
 
 /**
@@ -407,10 +413,23 @@ export function parseUnifiedDiff(diff: string): Change[] {
  * (all by default); a file the map does know falls through to the whole-file rule.
  * Paths are relative to `root`, the same coordinate `git diff --relative` prints.
  */
-function untrackedChanges(exec: (args: string[]) => string, root: string): Change[] {
+function untrackedChanges(
+  exec: (args: string[]) => string,
+  root: string,
+  outsideRoot: boolean,
+): Change[] {
   let out: string
   try {
-    out = exec(['-c', 'core.quotePath=false', 'ls-files', '-z', '--others', '--exclude-standard'])
+    out = exec([
+      '-c',
+      'core.quotePath=false',
+      'ls-files',
+      '-z',
+      '--others',
+      '--exclude-standard',
+      // `:/` is the repository top; paths still come out relative to `root`.
+      ...(outsideRoot ? ['--', ':/'] : []),
+    ])
   } catch (error) {
     // The diff was readable but the untracked list was not. Answering without it
     // could omit a new file — the most common change in a worktree — and a
@@ -459,7 +478,8 @@ export function changesSince(options: ChangesOptions): Change[] {
     '--find-renames',
     '--no-color',
     '--no-ext-diff',
-    '--relative',
+    // `--no-relative` because the user's `diff.relative` would otherwise apply.
+    options.outsideRoot === true ? '--no-relative' : '--relative',
     options.since,
   ]
   if (options.to !== undefined) args.push(options.to)
@@ -467,6 +487,16 @@ export function changesSince(options: ChangesOptions): Change[] {
   let changes: Change[]
   try {
     changes = parseUnifiedDiff(exec(args))
+    if (options.outsideRoot === true) {
+      // Git printed paths from the top of the repository; the callers resolve
+      // them against `root`.
+      const prefix = exec(['rev-parse', '--show-prefix']).replace(/\r?\n$/, '')
+      const fromRoot = (path: string): string => posix.relative(prefix, path)
+      for (const change of changes) {
+        change.path = fromRoot(change.path)
+        if (change.from !== undefined) change.from = fromRoot(change.from)
+      }
+    }
   } catch (error) {
     const range =
       options.to === undefined
@@ -476,7 +506,7 @@ export function changesSince(options: ChangesOptions): Change[] {
   }
   if (options.to === undefined && options.worktree !== false) {
     const known = new Set(changes.map((change) => change.path))
-    for (const change of untrackedChanges(exec, options.root)) {
+    for (const change of untrackedChanges(exec, options.root, options.outsideRoot === true)) {
       if (!known.has(change.path)) changes.push(change)
     }
   }

@@ -194,6 +194,7 @@ test('reads during a spec scope are recorded as a loadReads record', () => {
     assert.deepEqual(load, {
       type: 'loadReads',
       file: '/repo/tests/a.spec.ts',
+      import: true,
       reads: ['/repo/src/a.ts'],
       dirReads: ['/repo/src'],
     })

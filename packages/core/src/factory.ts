@@ -35,6 +35,7 @@ import {
   testsForFunction,
   testsForLine,
   mapPath,
+  type CoverageMap,
   type LoadedMap,
   type TestEntry,
 } from './map.js'
@@ -128,6 +129,11 @@ export interface BuildResult {
   shards: string[]
   /** Present when the map carried tests forward; `partial` is how many files it could not. */
   incremental?: { base: string; carried: number; partial: number }
+  /**
+   * Files whose code ran and which git ignores, relative to the root. No diff can
+   * report a change to them, so the tests that ran them are marked `opaque`.
+   */
+  ignoredCode?: string[]
 }
 
 export interface SelectOptions {
@@ -486,6 +492,102 @@ function dirtyFiles(root: string, stateDir: string, mapsDir: string | undefined)
   }
 }
 
+/**
+ * Mark the tests that ran code git ignores, and return those files.
+ *
+ * Typically a copy of the source with no relocation rule, or generated code. An
+ * edit to the original never names such a path, so without the marker the tests
+ * that ran it would silently stop being selected. Dependencies and the state
+ * directory are not part of this.
+ */
+function markIgnoredCode(root: string, stateDir: string, map: CoverageMap): string[] {
+  let top: string
+  try {
+    top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
+  } catch {
+    // Outside a repository there is no diff for a path to be missing from.
+    return []
+  }
+  const stateRoot = resolve(root, stateDir)
+  const candidates = [
+    ...new Set([...Object.keys(map.files), ...map.load.map((ref) => ref[0])]),
+  ].filter(
+    (file) =>
+      inside(file, top) && !inside(file, stateRoot) && !file.split(sep).includes('node_modules'),
+  )
+  if (candidates.length === 0) return []
+  let ignored: string[]
+  try {
+    ignored = execFileSync('git', ['check-ignore', '-z', '--stdin'], {
+      cwd: top,
+      input: candidates.join('\0'),
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
+      .split('\0')
+      .filter((file) => file !== '')
+  } catch (error) {
+    // Exit status 1 is git's answer "none of these".
+    if ((error as { status?: number }).status === 1) return []
+    throw new Error(`cbd: git check-ignore failed in ${top}: ${String(error)}`)
+  }
+  for (const file of ignored) {
+    const tests = new Set<number>()
+    for (const entry of Object.values(map.files[file] ?? {})) {
+      for (const index of entry.tests) tests.add(index)
+    }
+    for (const shard of map.loadShards?.[file] ?? []) {
+      for (const index of map.shardTests?.[shard] ?? []) tests.add(index)
+    }
+    if (tests.size === 0) continue
+    map.opaque = {
+      ...map.opaque,
+      [`runs ${relative(root, file)}, which git ignores`]: [...tests].sort((a, b) => a - b),
+    }
+  }
+  return ignored.map((file) => relative(root, file)).sort()
+}
+
+const LOCKFILES = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
+])
+
+/**
+ * Which changes a diff of the whole repository holds for this project.
+ *
+ * Everything under the root, and outside it only what the map connects to: a file
+ * it has evidence for; anything in a sibling directory it has evidence under (a
+ * new file there, or its `package.json`); and a dependency manifest or lockfile in
+ * a directory above the root. The rest is another project's change.
+ */
+function reachedFromRoot(root: string, map: CoverageMap): (change: Change) => boolean {
+  const evidence = new Set<string>([
+    ...Object.keys(map.files),
+    ...map.seen,
+    ...Object.keys(map.reads ?? {}),
+    ...Object.keys(map.dirReads ?? {}),
+    ...[...map.load, ...map.between, ...map.teardown].map((ref) => ref[0]),
+  ])
+  const outsideEvidence = [...evidence].filter((path) => !inside(path, root))
+  const reaches = (path: string): boolean => {
+    if (inside(path, root) || evidence.has(path) || evidence.has(dirname(path))) return true
+    const parts = relative(root, path).split(sep)
+    const ups = parts.findIndex((part) => part !== '..')
+    // Directly in a directory above the root.
+    if (parts.length - ups === 1) return isResolutionFile(path) || LOCKFILES.has(basename(path))
+    const sibling = resolve(root, ...parts.slice(0, ups + 1))
+    return outsideEvidence.some((file) => inside(file, sibling))
+  }
+  return (change) =>
+    reaches(change.path) || (change.from !== undefined && reaches(change.from))
+}
+
 /** Whether `path` is `dir` or under it, both absolute. */
 function inside(path: string, dir: string): boolean {
   const rel = relative(dir, path)
@@ -765,6 +867,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         // a change under a listed directory still reaches its lister.
         keepDir: (path) => inside(path, root),
       })
+      const ignoredCode = markIgnoredCode(root, stateDir, map)
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
@@ -795,7 +898,7 @@ export function createCbd(configured: CbdConfig): Cbd {
           const stateRoot = resolve(root, stateDir)
           const changed = new Set<string>()
           const edits = new Map<string, NonNullable<Change['hunkEdits']>>()
-          for (const change of toAbsolute(changesSince({ root, since: base }))) {
+          for (const change of toAbsolute(changesSince({ root, since: base, outsideRoot: true }))) {
             if (inside(change.path, stateRoot)) continue
             changed.add(change.path)
             edits.set(change.path, change.hunkEdits ?? [])
@@ -836,6 +939,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         files: Object.keys(out.files).length,
         shards: out.shards,
         ...(incremental === undefined ? {} : { incremental }),
+        ...(ignoredCode.length === 0 ? {} : { ignoredCode }),
       }
     },
 
@@ -853,48 +957,8 @@ export function createCbd(configured: CbdConfig): Cbd {
         (entry) => entry.when ?? [],
       )
       const stateRoot = resolve(root, stateDir)
-      const allChanges =
-        options.changes !== undefined
-          ? [...options.changes]
-          : mergeChanges(
-              // A caller's base may predate the map's commit. Everything between
-              // the two is already recorded in the map, but the diff's old side
-              // is in the base's line numbers, which may have moved; project it
-              // onto the side the map measured (its own commit) before matching
-              // function ranges, or a moved function is named by its old lines
-              // and its tests are dropped.
-              toAbsolute(inMapCoordinates(changesSince({ root, since, to: loaded.map.commit }))),
-              // The map's commit is the recording's own baseline. This leg is
-              // always needed: it is the one that compares the map with the
-              // worktree (or HEAD), whatever base the caller asked about.
-              toAbsolute(
-                changesSince({
-                  root,
-                  since: loaded.map.commit,
-                  worktree: options.worktree !== false,
-                }),
-              ),
-            )
-              // Shards and maps are build artifacts. If the state directory is not
-              // gitignored, its files would otherwise read as untracked source changes
-              // and force a full run on every selection.
-              .filter((change) => !inside(change.path, stateRoot))
-
-      // A config above `--root` is outside the relative diff; ask git about it
-      // directly, and add it as a change so rule 0 can fire.
-      const configFile = config.configFile
-      if (
-        options.changes === undefined &&
-        configFile !== undefined &&
-        !inside(configFile, root) &&
-        configChangedOutside(root, configFile, loaded.map.commit)
-      ) {
-        allChanges.push({ path: configFile, status: 'M', hunks: [], insertions: [] })
-      }
-
       // A symlinked config, or one spelled with different case, is the same file
-      // but not the same string. Compare real paths, which also makes the
-      // outside-root synthetic change above match.
+      // but not the same string. Compare real paths.
       // macOS and Windows are case-insensitive but case-preserving: the loaded
       // spelling and git's spelling can differ in case while naming one file.
       // Folding is only used for this comparison; a false positive forces all.
@@ -911,6 +975,60 @@ export function createCbd(configured: CbdConfig): Cbd {
           return false
         }
       }
+      // The diff covers the repository. What lies outside the root and has no
+      // connection to this map is another project's change; a config out there is
+      // asked about separately, against the map's commit only.
+      const configFile = config.configFile
+      const outsideConfig = configFile !== undefined && !inside(configFile, root)
+      const reached = reachedFromRoot(root, loaded.map)
+      const allChanges =
+        options.changes !== undefined
+          ? [...options.changes]
+          : mergeChanges(
+              // A caller's base may predate the map's commit. Everything between
+              // the two is already recorded in the map, but the diff's old side
+              // is in the base's line numbers, which may have moved; project it
+              // onto the side the map measured (its own commit) before matching
+              // function ranges, or a moved function is named by its old lines
+              // and its tests are dropped.
+              toAbsolute(
+                inMapCoordinates(
+                  changesSince({ root, since, to: loaded.map.commit, outsideRoot: true }),
+                ),
+              ),
+              // The map's commit is the recording's own baseline. This leg is
+              // always needed: it is the one that compares the map with the
+              // worktree (or HEAD), whatever base the caller asked about.
+              toAbsolute(
+                changesSince({
+                  root,
+                  since: loaded.map.commit,
+                  worktree: options.worktree !== false,
+                  outsideRoot: true,
+                }),
+              ),
+            )
+              // Shards and maps are build artifacts. If the state directory is not
+              // gitignored, its files would otherwise read as untracked source changes
+              // and force a full run on every selection.
+              .filter(
+                (change) =>
+                  !inside(change.path, stateRoot) &&
+                  reached(change) &&
+                  !(outsideConfig && isConfigPath(change.path)),
+              )
+
+      // A config outside `--root` may be untracked, ignored or in another
+      // repository; ask about it directly, and add it as a change so rule 0 can
+      // fire.
+      if (
+        options.changes === undefined &&
+        outsideConfig &&
+        configChangedOutside(root, configFile, loaded.map.commit)
+      ) {
+        allChanges.push({ path: configFile, status: 'M', hunks: [], insertions: [] })
+      }
+
       const configChanged =
         configFile !== undefined &&
         allChanges.some((change) => isConfigPath(change.path) || isConfigPath(change.from))
@@ -1235,9 +1353,13 @@ export function createCbd(configured: CbdConfig): Cbd {
       const include = config.select?.include ?? ((): boolean => true)
       let changed = { files: 0, unknown: [] as string[] }
       try {
-        const relevant = toAbsolute(changesSince({ root, since: map.commit })).filter(
+        const reached = reachedFromRoot(root, map)
+        const relevant = toAbsolute(
+          changesSince({ root, since: map.commit, outsideRoot: true }),
+        ).filter(
           (change) =>
             !inside(change.path, stateRoot) &&
+            reached(change) &&
             (include(change.path) || (change.from !== undefined && include(change.from))),
         )
         const unknown = relevant.filter(
