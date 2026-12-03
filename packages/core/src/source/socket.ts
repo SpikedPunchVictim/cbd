@@ -344,18 +344,17 @@ function buildRequest(
 /**
  * What to connect to for a `pid-N.sock` path: the path itself, or, when it is a
  * plain file, what that file names — a Windows pipe (`pipeNameFor`) or a short
- * unix socket (`shortSocketFor`). A file naming neither, or a socket another user
- * owns, is refused like any other unreachable socket.
+ * unix socket (`shortSocketFor`). A stale or foreign file, or a socket another
+ * user owns, is refused like any other unreachable socket.
  */
 export function endpointOf(path: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') {
     if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return path
     const name = readFileSync(path, 'utf8').trim()
-    const owner = name.startsWith(SHORT_SOCKET_PREFIX)
-      ? lstatSync(name, { throwIfNoEntry: false })?.uid
-      : undefined
-    if (owner === undefined || owner !== process.getuid?.()) {
-      throw new SocketSourceError(`${path} does not name a socket`)
+    // Anything else is left for `connect` to refuse as it does any stale file.
+    if (!name.startsWith(SHORT_SOCKET_PREFIX)) return path
+    if (lstatSync(name, { throwIfNoEntry: false })?.uid !== process.getuid?.()) {
+      throw new SocketSourceError(`${path} does not name a socket of this user`)
     }
     return name
   }
