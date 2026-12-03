@@ -10,6 +10,7 @@ until a tag is pushed and the publish workflow runs.
   full run and use `cbd build --full`. Upgrade every `@spikedpunch/cbd*` package together, so that
   the recording is new too.
 
+- `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
 - `verify`, and the failures `collect` and `finish` list, counted a service's records as tests of
   their own.
 - A service process that died with nothing left to recover was counted as a lost window at every

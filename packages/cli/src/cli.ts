@@ -166,6 +166,19 @@ function configFor(parsed: ParsedArgs): CbdConfig {
 /** One `cbd:` prefix, whether the message came from this package or the core. */
 const said = (message: string): string => (message.startsWith('cbd:') ? message : `cbd: ${message}`)
 
+/** Maps are stored under full shas; one this clone no longer has is taken as written. */
+function fullShas(parsed: ParsedArgs): ParsedArgs {
+  const out = { ...parsed }
+  for (const key of ['commit', 'against', 'base'] as const) {
+    const ref = out[key]
+    if (ref === undefined) continue
+    try {
+      out[key] = headCommit(parsed.root, `${ref}^{commit}`)
+    } catch {}
+  }
+  return out
+}
+
 function output(parsed: ParsedArgs, value: unknown, lines: string[], io: Io): void {
   const rendered = parsed.format === 'json' ? renderJson(value) : lines
   for (const line of rendered) io.out(line)
@@ -753,7 +766,7 @@ function runCollect(
 export function run(argv: string[], options: RunOptions): number {
   let parsed: ParsedArgs
   try {
-    parsed = parseArgs(argv, options.cwd)
+    parsed = fullShas(parseArgs(argv, options.cwd))
   } catch (error) {
     options.err(said((error as Error).message))
     return EXIT.usage

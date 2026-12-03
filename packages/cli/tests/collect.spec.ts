@@ -1084,6 +1084,19 @@ test.group('cbd verify and select --against', () => {
     }
   })
 
+  test('--commit takes a short sha or a ref', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      for (const commit of ['HEAD', repo.head().slice(0, 10)]) {
+        const answer = invoke(root, 'doctor', '--commit', commit)
+        assert.equal(answer.code, EXIT.ok, answer.err.join('\n'))
+      }
+    } finally {
+      cleanup()
+    }
+  })
+
   test('verify counts each test once when a service records beside it', () => {
     const { repo, root, cleanup } = prepared()
     try {

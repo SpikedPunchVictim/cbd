@@ -551,6 +551,8 @@ export function headCommit(repoRoot: string, ref = 'HEAD'): string {
     return execFileSync('git', ['rev-parse', ref], {
       cwd: repoRoot,
       encoding: 'utf8',
+      // The reason is in the thrown error; a caller that recovers prints nothing.
+      stdio: 'pipe',
     }).trim()
   } catch (error) {
     throw new Error(
