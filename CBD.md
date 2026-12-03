@@ -913,6 +913,11 @@ is the default because spec edits are the ordinary way this repository's commits
 79** measured commits in one week and **140 of 253** in one month touch a stores spec, so `all`
 would make nearly every run full and give up the tool's benefit. `'file'` sits between them: the
 changed test file runs whole, so an added test runs and nothing else is added to the selection (§7).
+
+An incremental build also **owes** any test a run declared, did not skip, and no map has a result
+for. Without that, a test left out by `known` would never enter a map that is kept by partial runs,
+and no later change would select it. A runner that declares nothing (`node:test`) cannot be covered
+this way.
 Under `known` the gap is reported, not hidden:
 `select` warns, and `verify`/the replay report an unnameable test as `newTests` rather than as a
 miss.

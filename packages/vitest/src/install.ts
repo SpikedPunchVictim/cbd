@@ -131,11 +131,19 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
   let declared: VitestTaskLike[] = []
   /** Every test of the file, skipped ones included. */
   let written: VitestTaskLike[] = []
+  /**
+   * Those Vitest had ruled out before any hook ran: `.skip`, `.todo`, filtered out.
+   * It marks them alike. CBD's own filter acts later, so its tests are not here.
+   */
+  let idle: string[] = []
   // The empty pattern is for Vitest 4+, which requires one before it passes the
   // suite second; Vitest 3 passes the suite first.
   hooks.beforeAll(function ({}: object) {
     declared = runnable(suiteIn(arguments))
     written = leaves(suiteIn(arguments))
+    idle = written.flatMap((task) =>
+      task.mode === 'skip' || task.mode === 'todo' ? (titleOf(task) ?? []) : [],
+    )
   } as (...args: never[]) => void)
 
   hooks.beforeEach((context) => {
@@ -198,7 +206,7 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
       }
       if (file !== undefined && written.length > 0) {
         const titles = written.flatMap((task) => titleOf(task) ?? [])
-        recorder.declared(absolute(file), titles)
+        recorder.declared(absolute(file), titles, [], idle)
       }
       // Outside every test window: the source fetches generated script text for
       // transformed modules before the table is finalized (`cbd-x2j`).

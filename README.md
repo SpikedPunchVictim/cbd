@@ -305,7 +305,7 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `testFiles` | Globs that identify test files. |
 | `requireClean` | `true` makes `cbd build` refuse, naming the files, when the map would describe uncommitted changes. For a `mapsDir` shared between worktrees. |
 | `requireService` | `true` makes `cbd collect` fail, and build nothing, when no service shard was recorded (also `--require-service`). For suites whose server runs in another process. |
-| `testFilePolicy` | `"known"` (default) selects the tests the map knows a changed test file defines and warns; `"file"` runs every test in that file, including ones the edit added; `"all"` forces the suite. |
+| `testFilePolicy` | `"known"` (default) selects the tests the map knows a changed test file defines and warns; `"file"` runs every test in that file, including ones the edit added; `"all"` forces the suite. Under `"known"` an added test is owed after an incremental build and runs in the next selection. `node:test` cannot report it, so use `"file"` there. |
 | `maxAgeCommits` | How old a map may be before it is stale. Default 50. |
 | `refresh` | Add this many tests with the oldest evidence to each selection that an in-scope change makes (reason `refresh`). A map of *T* tests kept by partial runs then has every test re-recorded within about *T* / `refresh` updates. It does not reset `maxUpdates`. Off by default. |
 | `maxUpdates` / `maxFullAgeCommits` | Limits on a map kept current by partial runs: past this many partial updates, or this many commits since every test last ran in one build, the answer is `all` (reason `chain-expired`). Off by default. |

@@ -74,6 +74,8 @@ reporter in the command, such a run fails instead.
   reported), so the adapter says neither which tests were renamed nor which are skipped. A renamed
   test that is owed a run stays owed until a full recording, and a partial update over a file with
   skipped tests does not count as a full one for `maxUpdates`.
+- For the same reason a newly added test cannot be owed. Set `testFilePolicy: 'file'`, so that a
+  changed test file runs whole; otherwise the new test is not in the map until a full recording.
 
 See [CBD.md](https://github.com/SpikedPunchVictim/cbd/blob/main/CBD.md) for the model and the
 [root README](https://github.com/SpikedPunchVictim/cbd#readme) for the CLI and config.

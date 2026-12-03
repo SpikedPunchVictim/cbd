@@ -361,6 +361,11 @@ export interface ShardDeclared {
    * filter left out. Only an adapter that can tell the two apart says.
    */
   skipped?: string[]
+  /**
+   * Those of `titles` the runner had ruled out when it listed them, for a reason
+   * it does not give. For an adapter that cannot say `skipped`.
+   */
+  idle?: string[]
 }
 
 export type ShardRecord =

@@ -42,6 +42,7 @@ test('under a file hook', () => {})
 `
 
 let declared: string[] = []
+let idle: string[] = []
 
 /** Runs the two specs recording, and returns every test record as `title status`. */
 function record(selection?: string[]): string[] {
@@ -72,6 +73,7 @@ function record(selection?: string[]): string[] {
       .filter((name) => name.endsWith('.ndjson'))
       .flatMap((name) => parseShard(readFileSync(join(dir, name), 'utf8'), name))
     declared = records.flatMap((entry) => (entry.type === 'declared' ? entry.titles : []))
+    idle = records.flatMap((entry) => (entry.type === 'declared' ? (entry.idle ?? []) : []))
     return records
       .flatMap((entry) => (entry.type === 'test' ? [`${entry.title}: ${entry.status}`] : []))
       .sort()
@@ -137,4 +139,9 @@ test('a failing file under --bail leaves its shard incomplete', () => {
   assert.equal(ends(failing, ['--bail=1']), false)
   assert.equal(ends(failing, []), true)
   assert.equal(ends(`import { test } from 'vitest'\ntest('passes', () => {})\n`, ['--bail=1']), true)
+})
+
+test('the shard says which tests Vitest ruled out, not those the selection left out', () => {
+  record(['ok'])
+  assert.deepEqual(idle.sort(), ['all > static skip', 'later', 'off > never'])
 })

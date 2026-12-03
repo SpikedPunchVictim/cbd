@@ -32,6 +32,7 @@ import {
   functionsInFile,
   carryMap,
   loadMap,
+  type NonGreenTest,
   relocateRange,
   saveMap,
   testsForFunction,
@@ -1096,6 +1097,28 @@ export function createCbd(configured: CbdConfig): Cbd {
               (test.file !== null && changed.has(test.file) && ran.has(test.file)),
             removed,
           )
+          // A test this run's file declares and no map has a result for was added,
+          // and the selection that ran the file left it out. Owed, or no later
+          // change would ever select it.
+          const key = (file: string | null, title: string): string => `${file ?? ''}\u0000${title}`
+          const known = new Set(
+            [...out.tests, ...(out.nonGreen ?? [])].map((test) => key(test.file, test.title)),
+          )
+          for (const record of inputs.flatMap((input) => input.records)) {
+            // A `skipped` result leaves no trace in the map, but it is a result.
+            if (record.type === 'test') known.add(key(record.file, record.title))
+          }
+          const unrun: NonGreenTest[] = []
+          for (const record of inputs.flatMap((input) => input.records)) {
+            if (record.type !== 'declared') continue
+            const off = new Set([...(record.skipped ?? []), ...(record.idle ?? [])])
+            for (const title of record.titles) {
+              if (off.has(title) || known.has(key(record.file, title))) continue
+              known.add(key(record.file, title))
+              unrun.push({ file: record.file, title, carried: true })
+            }
+          }
+          if (unrun.length > 0) out = { ...out, nonGreen: [...(out.nonGreen ?? []), ...unrun] }
           incremental = {
             base,
             carried: out.carried?.tests ?? 0,

@@ -75,7 +75,8 @@ test('tests cut off by a failing group setup are recorded as failed', () => {
 test('the shard names every declared test, skipped and cut off ones included', () => {
   record(false)
   assert.deepEqual(declared.sort(), ['first', 'later', 'ok', 'static skip', 'under each'])
-  assert.deepEqual(skippedTitles, ['static skip'])
+  // A todo has no body, so it is listed with the skipped: it will never report.
+  assert.deepEqual(skippedTitles.sort(), ['later', 'static skip'])
 })
 
 test('tests cut off by a failing suite setup are recorded as failed', () => {

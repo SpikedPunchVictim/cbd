@@ -348,6 +348,36 @@ test.group('createCbd', () => {
     }
   })
 
+  test('an incremental build owes a declared test that no map has a result for', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      const record = (titles: string[], declared: Record<string, string[]>): string[] => {
+        const lines = shardText(
+          commit,
+          titles.map((title) => ({ title, file: spec, touches: [ref(a, 'add@0', 1, 3)] })),
+        )
+          .trimEnd()
+          .split('\n')
+        lines.splice(1, 0, JSON.stringify({ type: 'declared', file: spec, ...declared }))
+        writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
+        cbd.build({ incremental: true })
+        return (loadMap(repo.root, commit).map.nonGreen ?? []).map((entry) => entry.title)
+      }
+      writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [] }]))
+      cbd.build()
+      // 'added' is new and the run's selection left it out; the other two will not run at all.
+      const declared = { titles: ['adds', 'added', 'off', 'ruled out'], skipped: ['off'], idle: ['ruled out'] }
+      assert.deepEqual(record(['adds'], declared), ['added'])
+      assert.ok(cbd.select().selection.owed?.some((test) => test.title === 'added'))
+      // Owed until it reports, and not a moment longer.
+      assert.deepEqual(record(['adds'], declared), ['added'])
+      assert.deepEqual(record(['adds', 'added'], declared), [])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('requireClean refuses a build over uncommitted changes and names them', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

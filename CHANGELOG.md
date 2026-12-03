@@ -5,6 +5,11 @@ until a tag is pushed and the publish workflow runs.
 
 ## 1.0.0 — unreleased
 
+- An incremental build owes a test that a run declared and never ran. A test added to a changed
+  spec file is not selected under the default `testFilePolicy`, and the update then left it out of
+  the map for good, so later changes to the code it covers did not select it. The next selection now
+  runs it. `node:test` lists no declared tests: set `testFilePolicy: "file"` there.
+
 - `select --split` reports a split key, and `--split-key` fails a job that divided the tests
   differently.
 

@@ -279,7 +279,10 @@ export function installJapaAdapter(
             if (file === null) continue
             const found = byFile.get(file) ?? { titles: [], skipped: [] }
             found.titles.push(entry.options.title)
-            if (entry.options.isSkipped === true) found.skipped.push(entry.options.title)
+            // A todo has no body: it never runs, so it counts with the skipped.
+            if (entry.options.isSkipped === true || entry.options.executor === undefined) {
+              found.skipped.push(entry.options.title)
+            }
             byFile.set(file, found)
           }
         }
