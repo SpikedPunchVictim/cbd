@@ -97,9 +97,11 @@ function runSuite(options: VerifyOptions): Suite {
         if (!records.some((record) => record.type === 'end')) {
           throw new Error('cbd: a recording was cut short; nothing was verified')
         }
+        // A service's windows repeat the test process's records.
+        const service = records.some((record) => record.type === 'shard' && record.role === 'service')
         for (const record of records) {
           if (record.type === 'declared') reported.add(record.file)
-          if (record.type !== 'test') continue
+          if (record.type !== 'test' || service) continue
           if (record.file !== null) reported.add(record.file)
           if (record.status !== 'skipped') ran.push(record)
         }

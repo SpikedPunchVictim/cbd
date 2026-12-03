@@ -1084,6 +1084,32 @@ test.group('cbd verify and select --against', () => {
     }
   })
 
+  test('verify counts each test once when a service records beside it', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const suite = join(root, '.cbd', 'suite.mjs')
+      writeFileSync(
+        suite,
+        "import { writeFileSync } from 'node:fs'\n" +
+          'for (const role of [undefined, \'service\']) {\n' +
+          "  const records = [{ type: 'shard', version: 2, commit: process.env.CBD_COMMIT, pid: 1, startedAt: 'T0', role }, " +
+          "{ type: 'test', index: 0, title: 'fails', file: null, status: 'failed', touches: [] }, " +
+          "{ type: 'end', tests: 1, finishedAt: 'T1' }]\n" +
+          "  const path = process.env.CBD_SHARD.replace(/\\.ndjson$/, (role ? '.service' : '') + '.ndjson')\n" +
+          "  writeFileSync(path, records.map((r) => JSON.stringify(r)).join('\\n') + '\\n')\n" +
+          '}\n' +
+          'process.exitCode = 1\n',
+      )
+      const answer = invoke(root, 'verify', '--format', 'json', '--', node, suite)
+      const report = JSON.parse(answer.out.join('\n')) as { ran: number; failed: unknown[] }
+      assert.deepEqual([report.ran, report.failed], [1, [{ file: null, title: 'fails' }]])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('verify gives no verdict when a spec the selection skips recorded nothing and the run failed', () => {
     const { repo, root, a, spec, cleanup } = prepared()
     try {

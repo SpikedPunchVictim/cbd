@@ -41,13 +41,15 @@ export function reconcile(
     } catch {
       continue // The build refuses it by name.
     }
+    // A service records a window per test beside the test process, which already counted it.
+    const service = records.some((record) => record.type === 'shard' && record.role === 'service')
     for (const record of records) {
       if (record.type === 'declared') {
         const titles = declared.get(record.file) ?? new Set<string>()
         for (const title of record.titles) titles.add(title)
         declared.set(record.file, titles)
       }
-      if (record.type !== 'test') continue
+      if (record.type !== 'test' || service) continue
       const test = { file: record.file, title: record.title }
       if (record.status === 'skipped') skipped.push(test)
       else ran.push(test)
