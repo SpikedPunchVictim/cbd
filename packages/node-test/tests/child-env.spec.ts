@@ -63,3 +63,29 @@ test('a child sees neither variable, and every file stays narrowed', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 }).timeout(60_000)
+
+test('process isolation turned off in NODE_OPTIONS is noticed', () => {
+  const dir = mkdtempSync(join(packageRoot, 'cbd-node-test-child-'))
+  try {
+    writeFileSync(join(dir, 'a.test.mjs'), spec('a'))
+    writeFileSync(join(dir, 'selection.json'), JSON.stringify({ titles: ['a'] }))
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CBD_SELECTION: join(dir, 'selection.json'),
+      NODE_OPTIONS: '--test-isolation=none',
+    }
+    delete env.CBD_SHARD
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_TEST_CONTEXT
+    const run = spawnSync(process.execPath, ['--import', register, '--test', 'a.test.mjs'], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`)
+    assert.match(run.stderr, /without process isolation/)
+    assert.equal(readFileSync(join(dir, 'seen.log'), 'utf8').split('\n')[0], 'undefined undefined')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}).timeout(60_000)

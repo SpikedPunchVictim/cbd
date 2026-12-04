@@ -904,9 +904,10 @@ marked `partial`; a later change to a partial file, or to anything under a parti
 `mode: all` with reason `partial`. The marker survives a chain of
 incremental builds: a later run cannot heal a test that is absent from the map, because there is no
 window to re-record. A run given no selection can (`ranAll`, which `finish`, `collect` and `update`
-set past recorded failures): when every test the base knows reported again, passed or not, or its
-file is gone, nothing declared and meant to run was left out, and every spec still marked `partial`
-ran, nothing is carried. Without it one test that keeps failing would keep the markers for ever. A dropped test that declared an opaque dependency keeps that declaration with no
+set past recorded failures): when every test the base knows reported again, passed or not, is
+skipped by its file, or its file is deleted, nothing declared and meant to run was left out, and every
+file still marked `partial` that defines tests ran (a file with every test filtered out did not), nothing
+is carried. Without it one test that keeps failing would keep the markers for ever. A dropped test that declared an opaque dependency keeps that declaration with no
 evidence attached — its stale ranges and reads still go — so any in-scope change continues to select
 it. The earlier map's `@load`/`@between`/`@teardown`
 buckets and its per-shard load attribution are carried for the tests that are carried: a function that

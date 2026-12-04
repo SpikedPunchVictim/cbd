@@ -36,7 +36,7 @@ if (selection !== undefined && !namesFile(selection.files, process.argv[1])) {
     // In process isolation the parent runner never loads this module, so an
     // undefined context here means `--test-isolation=none`: there is no child to
     // re-execute, and the runner reads its pattern before this module runs.
-    if (isolationNone([...process.execArgv, ...process.argv])) {
+    if (isolationNone()) {
       process.stderr.write(
         'cbd: node:test is running without process isolation (--test-isolation=none), so ' +
           'CBD_SELECTION cannot be applied; the whole suite runs.\n',
@@ -89,19 +89,23 @@ if (unreported) {
 // does not inherit them. The parent runner must not: it passes them to each file's.
 if (
   process.env.NODE_TEST_CONTEXT !== undefined ||
-  isolationNone([...process.execArgv, ...process.argv])
+  isolationNone()
 ) {
   holdRunVariables()
 }
 
 /** `--test-isolation=none` is the one mode that runs test files in this process. */
-function isolationNone(argv: string[]): boolean {
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]
-    if (arg === '--test-isolation=none' || arg === '--experimental-test-isolation=none') return true
-    if (arg === '--test-isolation' || arg === '--experimental-test-isolation') {
-      return argv[index + 1] === 'none'
-    }
+function isolationNone(): boolean {
+  // The command line wins over `NODE_OPTIONS`, so the last one given counts.
+  const argv = [
+    ...(process.env.NODE_OPTIONS ?? '').split(/\s+/),
+    ...process.execArgv,
+    ...process.argv,
+  ]
+  let value: string | undefined
+  for (const [index, arg] of argv.entries()) {
+    const match = /^--(?:experimental-)?test-isolation(?:=(.*))?$/.exec(arg)
+    if (match !== null) value = match[1] ?? argv[index + 1]
   }
-  return false
+  return value === 'none'
 }

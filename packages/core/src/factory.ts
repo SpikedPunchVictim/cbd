@@ -1124,22 +1124,43 @@ export function createCbd(configured: CbdConfig): Cbd {
       }
       /**
        * Whether a run told to run everything left out nothing `known` could name: every
-       * test of it still on disk reported, nothing declared and meant to run did not,
-       * and every spec it is unsure of ran. Failing is reporting.
+       * test of it not deleted reported or is skipped by its file, nothing declared and
+       * meant to run did not, and every spec it is unsure of ran. Failing is reporting.
        */
       const nothingLeftOut = (known: CoverageMap): boolean => {
         const identity = (test: { file: string | null; title: string; ordinal?: number }): string =>
           `${key(test.file, test.title)}\u0000${String(test.ordinal ?? 0)}`
         const now = [...map.tests, ...(map.nonGreen ?? [])]
         const reportedNow = new Set(now.map(identity))
-        const ran = new Set([...declared.keys(), ...now.map((test) => test.file)])
+        // A file whose tests were all filtered out did not run.
+        const ran = new Set<string>([
+          ...now.flatMap((test) => (test.file === null ? [] : [test.file])),
+          ...[...declared]
+            .filter(([file, titles]) => [...titles].every((title) => !notRun(file, title)))
+            .map(([file]) => file),
+        ])
+        // A compiled spec runs from build output git ignores, under the source's name.
+        const built = new Set([...ran].filter((file) => gitIgnores(root, file)).map(stem))
+        // By content, not by name: a runner finds specs no `testFiles` glob matches.
+        const unsure = (path: string): boolean => {
+          if (ran.has(path) || built.has(stem(path))) return false
+          if (config.select?.include?.(path) === false) return false
+          try {
+            return fileDefinesTests(readFileSync(path, 'utf8'))
+          } catch {
+            return !gone(path)
+          }
+        }
         const gone = deletedTest(root)
         return (
           [...known.tests, ...(known.nonGreen ?? [])].every(
-            (test) => reportedNow.has(identity(test)) || (test.file !== null && gone(test.file)),
+            (test) =>
+              reportedNow.has(identity(test)) ||
+              (test.file !== null &&
+                (fileSkips.has(key(test.file, test.title)) || gone(test.file))),
           ) &&
           [...declared].every(([file, titles]) => [...titles].every((title) => !leftOut(file, title))) &&
-          (known.partial ?? []).every((path) => ran.has(path) || !isSpec(path))
+          !(known.partial ?? []).some(unsure)
         )
       }
       let carry = options.incremental === true

@@ -961,6 +961,70 @@ test.group('createCbd', () => {
     }
   })
 
+  test('clearing partial judges skipped, filtered, oddly named and compiled specs', () => {
+    for (const variant of ['skipped', 'idle', 'odd-name', 'compiled'] as const) {
+      const { repo, a, spec, cleanup } = prepared()
+      try {
+        const root = dirname(dirname(a))
+        const source = join(root, variant === 'odd-name' ? 'tests/b.ts' : 'tests/b.spec.ts')
+        const other = variant === 'compiled' ? join(root, 'out/b.spec.js') : source
+        repo.write('.gitignore', 'out/\n.cbd/\n')
+        repo.write(relative(root, source), "test('x', () => {})\n")
+        if (variant === 'compiled') repo.write('out/b.spec.js', "test('x', () => {})\n")
+        let head = repo.commit('b')
+        const cbd = createCbd({ root: repo.root })
+        const touched = [ref(a, 'add@0', 1, 3)]
+        const record = (
+          ran: Array<[string, string]>,
+          declared: Array<{ file: string; titles: string[]; skipped?: string[]; idle?: string[] }>,
+        ): void => {
+          const tests = ran.map(([title, file]) => ({
+            title,
+            file,
+            touches: file === other ? [...touched, ref(source, 'body@0', 1, 1)] : touched,
+          }))
+          const lines = shardText(head, tests).replaceAll('"status":"passed"', '"status":"failed"').trimEnd().split('\n')
+          lines.splice(1, 0, ...declared.map((entry) => JSON.stringify({ type: 'declared', ...entry })))
+          writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
+        }
+        writeShard(repo.root, 'run.ndjson', shardText(head, [
+          { title: 'adds', file: spec, touches: touched },
+          { title: 'x', file: other, touches: [...touched, ref(source, 'body@0', 1, 1)] },
+        ]))
+        cbd.build()
+        repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+        head = repo.commit('swap')
+        record([['adds', spec]], [{ file: spec, titles: ['adds'] }, { file: other, titles: [] }])
+        cbd.build({ incremental: true })
+        const partial = (): string[] => loadMap(repo.root, head).map.partial ?? []
+        assert.notDeepEqual(partial(), [], variant)
+
+        const declared = [{ file: spec, titles: ['adds'] }]
+        const ran: Array<[string, string]> = [['adds', spec]]
+        if (variant === 'skipped') {
+          // A known test its spec now skips is not left out.
+          ran.pop()
+          record(ran, [
+            { file: spec, titles: ['adds'], skipped: ['adds'] },
+            { file: other, titles: [] },
+          ])
+        } else if (variant === 'idle') {
+          // Filtered out, as `vitest -t` reports: the spec did not run.
+          record(ran, [...declared, { file: other, titles: ['y'], idle: ['y'] }])
+        } else if (variant === 'odd-name') {
+          record(ran, declared)
+        } else {
+          record(ran, [...declared, { file: other, titles: [] }])
+        }
+        cbd.build({ incremental: true, ranAll: true })
+        const clears = variant === 'skipped' || variant === 'compiled'
+        assert.equal(partial().length === 0, clears, `${variant}: ${partial().join()}`)
+      } finally {
+        cleanup()
+      }
+    }
+  })
+
   test('an incremental build treats a rename as a change to both paths', () => {
     const { repo, commit, cleanup } = prepared()
     try {
