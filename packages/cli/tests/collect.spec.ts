@@ -931,43 +931,6 @@ test.group('cbd begin, run, finish', () => {
     }
   })
 
-  test('--allow-failures past a run of all leaves nothing partial', () => {
-    for (const command of ['finish', 'collect'] as const) {
-      const { repo, root, a, spec, runner, cleanup } = prepared()
-      try {
-        const log = join(root, '.cbd', 'log.ndjson')
-        assert.equal(invoke(root, 'build').code, EXIT.ok)
-        // `reads` did not run after the edit, so the files it ran are partial.
-        repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
-        const middle = repo.commit('swap')
-        rmSync(join(root, '.cbd', 'shards'), { recursive: true })
-        mkdirSync(join(root, '.cbd', 'shards'))
-        writeFileSync(join(root, '.cbd', 'shards', 'one.ndjson'), shardText(middle, [
-          { title: 'adds', file: spec, touches: [[a, 'add@0', 1, 3]] },
-        ]))
-        assert.equal(invoke(root, 'build', '--incremental').code, EXIT.ok)
-        rmSync(join(root, '.cbd', 'shards'), { recursive: true })
-
-        repo.write('src/a.ts', 'export function add(a, b) {\n  return a + b;\n}\n')
-        const head = repo.commit('back')
-        const failing = [node, runner, log, a, spec, '1', '', 'adds']
-        let done
-        if (command === 'finish') {
-          assert.equal(invoke(root, 'begin').code, EXIT.ok)
-          assert.equal(invoke(root, 'run', '--', ...failing).code, 1)
-          done = invoke(root, 'finish', '--allow-failures')
-        } else {
-          done = invoke(root, 'collect', '--allow-failures', '--', ...failing)
-        }
-        assert.equal(done.code, 1, `${command}: ${done.err.join('\n')}`)
-        assert.equal(logOf(log).selection, null, command)
-        assert.equal(loadMap(root, head).map.partial, undefined, command)
-      } finally {
-        cleanup()
-      }
-    }
-  })
-
   test('--allow-failures still builds nothing with no recorded failure or no earlier map', () => {
     const { repo, root, a, spec, runner, cleanup } = prepared()
     try {

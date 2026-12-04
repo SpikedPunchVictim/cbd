@@ -847,7 +847,7 @@ test.group('createCbd', () => {
   })
 
   test('a compiled spec that is only unbuilt is neither forgotten nor left unselected', () => {
-    const modes = [{}, { incremental: true }, { incremental: true, ranAll: true }]
+    const modes = [{}, { incremental: true }]
     for (const options of modes) {
       for (const owed of [false, true]) {
         for (const deleted of [false, true]) {
@@ -885,7 +885,7 @@ test.group('createCbd', () => {
             if (deleted) rmSync(spec)
             repo.write('notes.md', 'two\n')
             const next = repo.commit('next')
-            record(next, [['b1', other]], options.ranAll === true ? ['b1'] : [])
+            record(next, [['b1', other]], [])
             cbd.build(options)
 
             const { map } = loadMap(repo.root, next)
@@ -931,124 +931,6 @@ test.group('createCbd', () => {
         cbd.build({ incremental: true })
         const { map } = loadMap(repo.root, next)
         assert.equal(map.tests.length + (map.nonGreen ?? []).length, twin ? 1 : 0, String(twin))
-      } finally {
-        cleanup()
-      }
-    }
-  })
-
-  test('a run of all that leaves out nothing known clears partial, though tests failed', () => {
-    const { repo, a, spec, commit, cleanup } = prepared()
-    try {
-      const other = join(dirname(spec), 'b.spec.ts')
-      repo.write(relative(realpath(repo.root), other), "test('x', () => {})\n")
-      const first = repo.commit('b')
-      assert.notEqual(first, commit)
-      let head = first
-      const cbd = createCbd({ root: repo.root })
-      const touches = [ref(a, 'add@0', 1, 3)]
-      /** `ran` is spec to titles; `declared` adds to what each spec says it has. */
-      const record = (
-        ran: Record<string, string[]>,
-        options: { ranAll?: boolean },
-        declared: Record<string, string[]> = {},
-      ): string[] => {
-        const tests = Object.entries(ran).flatMap(([file, titles]) =>
-          titles.map((title) => ({ title, file, touches })),
-        )
-        const lines = shardText(head, tests).replaceAll('"status":"passed"', '"status":"failed"').trimEnd().split('\n')
-        lines.splice(1, 0, ...Object.entries(ran).map(([file, titles]) =>
-          JSON.stringify({ type: 'declared', file, titles: [...titles, ...(declared[file] ?? [])] }),
-        ))
-        writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
-        cbd.build({ incremental: true, ...options })
-        return loadMap(repo.root, head).map.partial ?? []
-      }
-      writeShard(repo.root, 'run.ndjson', shardText(head, [
-        { title: 'adds', file: spec, touches },
-        { title: 'x', file: other, touches },
-      ]))
-      cbd.build()
-      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
-      head = repo.commit('swap')
-      // `x` is gone from a spec nobody edited, so what it ran stays in doubt.
-      assert.notDeepEqual(record({ [spec]: ['adds'], [other]: [] }, {}), [])
-
-      const both = { [spec]: ['adds'], [other]: [] as string[] }
-      // Not told that everything ran.
-      assert.notDeepEqual(record(both, {}), [])
-      // A spec still in doubt did not run.
-      assert.notDeepEqual(record({ [spec]: ['adds'] }, { ranAll: true }), [])
-      // A declared test did not run.
-      assert.notDeepEqual(record(both, { ranAll: true }, { [spec]: ['new'] }), [])
-      // A test the map knows did not run: 'new' is owed by now.
-      assert.notDeepEqual(record(both, { ranAll: true }), [])
-
-      assert.deepEqual(record({ [spec]: ['adds', 'new'], [other]: [] }, { ranAll: true }), [])
-      assert.deepEqual(loadMap(repo.root, head).map.nonGreen!.map((test) => test.title), ['adds', 'new'])
-    } finally {
-      cleanup()
-    }
-  })
-
-  test('clearing partial judges skipped, filtered, oddly named and compiled specs', () => {
-    for (const variant of ['skipped', 'idle', 'odd-name', 'compiled'] as const) {
-      const { repo, a, spec, cleanup } = prepared()
-      try {
-        const root = dirname(dirname(a))
-        const source = join(root, variant === 'odd-name' ? 'tests/b.ts' : 'tests/b.spec.ts')
-        const other = variant === 'compiled' ? join(root, 'out/b.spec.js') : source
-        repo.write('.gitignore', 'out/\n.cbd/\n')
-        repo.write(relative(root, source), "test('x', () => {})\n")
-        if (variant === 'compiled') repo.write('out/b.spec.js', "test('x', () => {})\n")
-        let head = repo.commit('b')
-        const cbd = createCbd({ root: repo.root })
-        const touched = [ref(a, 'add@0', 1, 3)]
-        const record = (
-          ran: Array<[string, string]>,
-          declared: Array<{ file: string; titles: string[]; skipped?: string[]; idle?: string[] }>,
-        ): void => {
-          const tests = ran.map(([title, file]) => ({
-            title,
-            file,
-            touches: file === other ? [...touched, ref(source, 'body@0', 1, 1)] : touched,
-          }))
-          const lines = shardText(head, tests).replaceAll('"status":"passed"', '"status":"failed"').trimEnd().split('\n')
-          lines.splice(1, 0, ...declared.map((entry) => JSON.stringify({ type: 'declared', ...entry })))
-          writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
-        }
-        writeShard(repo.root, 'run.ndjson', shardText(head, [
-          { title: 'adds', file: spec, touches: touched },
-          { title: 'x', file: other, touches: [...touched, ref(source, 'body@0', 1, 1)] },
-        ]))
-        cbd.build()
-        repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
-        head = repo.commit('swap')
-        record([['adds', spec]], [{ file: spec, titles: ['adds'] }, { file: other, titles: [] }])
-        cbd.build({ incremental: true })
-        const partial = (): string[] => loadMap(repo.root, head).map.partial ?? []
-        assert.notDeepEqual(partial(), [], variant)
-
-        const declared = [{ file: spec, titles: ['adds'] }]
-        const ran: Array<[string, string]> = [['adds', spec]]
-        if (variant === 'skipped') {
-          // A known test its spec now skips is not left out.
-          ran.pop()
-          record(ran, [
-            { file: spec, titles: ['adds'], skipped: ['adds'] },
-            { file: other, titles: [] },
-          ])
-        } else if (variant === 'idle') {
-          // Filtered out, as `vitest -t` reports: the spec did not run.
-          record(ran, [...declared, { file: other, titles: ['y'], idle: ['y'] }])
-        } else if (variant === 'odd-name') {
-          record(ran, declared)
-        } else {
-          record(ran, [...declared, { file: other, titles: [] }])
-        }
-        cbd.build({ incremental: true, ranAll: true })
-        const clears = variant === 'skipped' || variant === 'compiled'
-        assert.equal(partial().length === 0, clears, `${variant}: ${partial().join()}`)
       } finally {
         cleanup()
       }

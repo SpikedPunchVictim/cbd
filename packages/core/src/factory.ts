@@ -141,12 +141,6 @@ export interface BuildOptions {
    * spec the nearest map knows carries from that map, as `incremental` does.
    */
   full?: boolean
-  /**
-   * The run was given no selection. An `incremental` build then carries nothing when
-   * every test the earlier map knows reported again, passing or not, so that what it
-   * was unsure of does not outlive a test that keeps failing.
-   */
-  ranAll?: boolean
 }
 
 export interface BuildResult {
@@ -1115,62 +1109,8 @@ export function createCbd(configured: CbdConfig): Cbd {
         declared.get(file)?.has(title) === true &&
         !fileSkips.has(key(file, title)) &&
         !reported.has(key(file, title))
-      const patterns = config.select?.testFiles ?? DEFAULT_TEST_FILES
-      const isSpec = (path: string): boolean => {
-        if (matchesAnyGlob(path, patterns) === null) return false
-        if (config.select?.include?.(path) === false) return false
-        try {
-          return fileDefinesTests(readFileSync(path, 'utf8'))
-        } catch {
-          return false
-        }
-      }
-      /**
-       * Whether a run told to run everything left out nothing `known` could name: every
-       * test of it not deleted reported or is skipped by its file, nothing declared and
-       * meant to run did not, and every spec it is unsure of ran. Failing is reporting.
-       */
-      const nothingLeftOut = (known: CoverageMap): boolean => {
-        const identity = (test: { file: string | null; title: string; ordinal?: number }): string =>
-          `${key(test.file, test.title)}\u0000${String(test.ordinal ?? 0)}`
-        const now = [...map.tests, ...(map.nonGreen ?? [])]
-        const reportedNow = new Set(now.map(identity))
-        // A file whose tests were all filtered out did not run.
-        const ran = new Set<string>([
-          ...now.flatMap((test) => (test.file === null ? [] : [test.file])),
-          ...[...declared]
-            .filter(([file, titles]) => [...titles].every((title) => !notRun(file, title)))
-            .map(([file]) => file),
-        ])
-        // A compiled spec runs from build output git ignores, under the source's name.
-        const built = new Set([...ran].filter((file) => gitIgnores(root, file)).map(stem))
-        // By content, not by name: a runner finds specs no `testFiles` glob matches.
-        const unsure = (path: string): boolean => {
-          if (ran.has(path) || built.has(stem(path))) return false
-          if (config.select?.include?.(path) === false) return false
-          try {
-            return fileDefinesTests(readFileSync(path, 'utf8'))
-          } catch {
-            return !gone(path)
-          }
-        }
-        const gone = deletedTest(root)
-        return (
-          [...known.tests, ...(known.nonGreen ?? [])].every(
-            (test) =>
-              reportedNow.has(identity(test)) ||
-              (test.file !== null &&
-                (fileSkips.has(key(test.file, test.title)) || gone(test.file))),
-          ) &&
-          [...declared].every(([file, titles]) => [...titles].every((title) => !leftOut(file, title))) &&
-          !(known.partial ?? []).some(unsure)
-        )
-      }
       let carry = options.incremental === true
-      if (carry && options.ranAll === true) {
-        const known = options.base ?? nearestMapCommit(root, stateDir, mapsDir)
-        carry = known === undefined || !nothingLeftOut(readMap(known).map)
-      } else if (!carry && options.full !== true) {
+      if (!carry && options.full !== true) {
         // The commit's own map counts: a second, narrower run must not replace it.
         const previous = nearestMapCommit(root, stateDir, mapsDir)
         if (previous !== undefined) {
@@ -1282,6 +1222,16 @@ export function createCbd(configured: CbdConfig): Cbd {
         const built = new Set(
           [...loaded].filter((file) => gitIgnores(root, file)).map((file) => stem(file)),
         )
+        const patterns = config.select?.testFiles ?? DEFAULT_TEST_FILES
+        const isSpec = (path: string): boolean => {
+          if (matchesAnyGlob(path, patterns) === null) return false
+          if (config.select?.include?.(path) === false) return false
+          try {
+            return fileDefinesTests(readFileSync(path, 'utf8'))
+          } catch {
+            return false
+          }
+        }
         const diff = toAbsolute(changesSince({ root, since }))
         const gone = deletedTest(root, diff)
         const added = diff
