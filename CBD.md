@@ -793,7 +793,7 @@ source changes.
 | a test declared an **opaque** dependency (`recordOpaque`) and any in-scope file changed | that test is selected, with reason `opaque` |
 | a changed file — or anything under a changed directory — is marked `partial` by an incremental map | `mode: all`, reason `partial` — the evidence could not be carried |
 | a changed file is in the map but no test touched it | nothing selected; reported as `untested` |
-| a changed file was **never seen** by the map and matches `include` | `mode: all` by default (`unknownPolicy: 'all' \| 'ignore' \| 'file-importers'`); `unknownPolicyFor` can override per glob |
+| a changed file was **never seen** by the map and matches `include` | `mode: all` by default (`unknownPolicy: 'all' \| 'ignore'`); `unknownPolicyFor` can override per glob |
 | a deleted file in the map | every test that touched it; at least as strong as a module-scope edit, so a load or teardown file selects its observers and a `@between` file obeys `betweenPolicy`. A **renamed** file also counts its old path as deleted (a copy keeps its source and does not) |
 | a file touched by `@between` only | its tests cannot be known; `mode: all` by default (`betweenPolicy`) |
 | a change matches an `alwaysSelect` entry's `when`, or the entry has no `when` | the named tests are added, with reason `always`; an entry the map cannot resolve forces `mode: all` and warns |
@@ -1104,9 +1104,9 @@ entry's imports run (§7.1), so those files are in the map.
 
 A **never seen** file is the important case: a TypeScript file containing only types, a `const enum`
 that the compiler inlines into its users, a SQL file, a JSON fixture read with `fs`, an environment
-default. V8 cannot see any of them. `unknownPolicy: 'all'` is the safe default;
-`'file-importers'` (select the tests touching any file that imports the changed file, from a static
-import scan) is the useful middle ground and comes after v1.
+default. V8 cannot see any of them. `unknownPolicy: 'all'` is the safe default and `'ignore'` the
+only other value. Selecting the tests that touched an importer of the changed file, from a static
+import scan, would be a middle ground; it is not built.
 
 ### 8.4 Selection output
 
