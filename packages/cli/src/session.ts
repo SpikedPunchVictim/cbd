@@ -342,9 +342,17 @@ export function update(
   const claimed = (file: string): boolean => suites.some((suite) => claims(suite, file))
 
   const gone = deletedSince(root, session.base)
-  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
-    .split('\0')
-    .filter((file) => file !== '' && existsSync(join(root, file)))
+  // Only asked after a deletion: a large repository's file list is megabytes.
+  const tracked =
+    gone.size === 0
+      ? []
+      : execFileSync('git', ['ls-files', '-z'], {
+          cwd: root,
+          encoding: 'utf8',
+          maxBuffer: 256 * 1024 * 1024,
+        })
+          .split('\0')
+          .filter((file) => file !== '' && existsSync(join(root, file)))
   // Its specs deleted and none left: the runner would fail for want of a test.
   const emptied = (suite: Suite): boolean =>
     [...gone].some((file) => claims(suite, file)) &&

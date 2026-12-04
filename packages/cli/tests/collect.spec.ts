@@ -1444,6 +1444,25 @@ test.group('cbd update', () => {
     }
   })
 
+  // git's file list passes Node's default output buffer in a large repository.
+  test('works in a repository whose file list is over a megabyte', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root } = fixture
+      for (let index = 0; index < 5000; index += 1) {
+        repo.write(`many/${'n'.repeat(220)}-${String(index)}`, '')
+      }
+      repo.commit('many files')
+      assert.equal(update(fixture, suites).code, EXIT.ok)
+      rmSync(fixture.spec)
+      repo.commit('delete the spec')
+      const done = update(fixture, suites)
+      assert.equal(done.code, EXIT.ok, done.err.join('\n'))
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
   test('refuses before running: a dirty tree, tests in no suite, a command without {suite}', () => {
     const fixture = prepared()
     try {
