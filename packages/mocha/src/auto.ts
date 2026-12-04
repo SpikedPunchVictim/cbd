@@ -122,6 +122,11 @@ if (shardPath !== undefined || selecting) {
     this: Mocha,
     callback?: (failures: number) => void,
   ): Mocha.Runner {
+    // This process runs the tests, so a runner one of them starts must not inherit
+    // the selection or the shard. Parallel workers are told by inheriting both, and
+    // each holds its own here.
+    if (this.options.parallel !== true) core.holdRunVariables()
+
     // The selection wins over a grep the consumer's own command line named.
     // `collect` computed the subset from the map; a second filter can only make
     // the run narrower than the set that was selected, which is the direction this

@@ -72,7 +72,9 @@ import {
   installReadTracking,
   parseInspectorTarget,
   namesFile,
+  holdRunVariables,
   readSelectionPlan,
+  runVariable,
   granularityFromEnv,
   rescanningSocketSource,
   scanFromEnv,
@@ -429,7 +431,7 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // execution before this line is in its session, and a second session would
     // write the same shard from a later start. The preload took its settings from
     // the environment, so `shard`, `commit` and `scan` given here do not apply to it.
-    const shard = envValue(options.shard) ?? envValue(process.env.CBD_SHARD)
+    const shard = envValue(options.shard) ?? runVariable('CBD_SHARD')
     const parked = takeParkedSession()
     const session =
       parked !== undefined
@@ -459,6 +461,8 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // consumer that never runs `cbd collect` never sets the variable, and one that
     // passes `only` explicitly is not overridden.
     const selection = options.only === undefined ? readSelectionPlan(process.env) : undefined
+    // Both are read. A runner that a test starts must not inherit them.
+    holdRunVariables()
     const only = options.only ?? selection?.titles
     // The caller's own `--tests`: japa has already put it in the config.
     const asked = config.filters.tests ?? []

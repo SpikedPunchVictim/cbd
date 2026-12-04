@@ -20,7 +20,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { after, afterEach, beforeEach } from 'node:test'
-import { namesFile, readSelectionPlan } from '@spikedpunch/cbd/adapter'
+import { holdRunVariables, namesFile, readSelectionPlan } from '@spikedpunch/cbd/adapter'
 import { existingPattern, fitsCommandLine, selectionPattern } from './identity.js'
 import { installNodeTest, type NodeTestHooks } from './install.js'
 
@@ -83,6 +83,15 @@ if (unreported) {
   )
 } else {
   await installNodeTest({ beforeEach, afterEach, after } as unknown as NodeTestHooks)
+}
+
+// A process that runs test files holds both, so a runner one of its tests starts
+// does not inherit them. The parent runner must not: it passes them to each file's.
+if (
+  process.env.NODE_TEST_CONTEXT !== undefined ||
+  isolationNone([...process.execArgv, ...process.argv])
+) {
+  holdRunVariables()
 }
 
 /** `--test-isolation=none` is the one mode that runs test files in this process. */

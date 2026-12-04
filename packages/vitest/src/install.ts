@@ -24,7 +24,9 @@ import {
   installProcessTracking,
   installReadTracking,
   namesFile,
+  holdRunVariables,
   readSelectionPlan,
+  runVariable,
   granularityFromEnv,
   scanFromEnv,
   socketDirFromEnv,
@@ -64,8 +66,10 @@ interface VitestWorkerScope {
  * file's import phase in `@load`.
  */
 export async function installVitest(hooks: VitestHooks): Promise<void> {
-  const base = process.env.CBD_SHARD
+  const base = runVariable('CBD_SHARD')
   const selection = readSelectionPlan(process.env)
+  // Before the test file imports: a runner a test starts must not inherit either.
+  holdRunVariables()
   const scope = globalThis as VitestWorkerScope
   const file = scope.__vitest_worker__?.filepath
   // Every test of a file the selection names whole runs, including ones no map knows.

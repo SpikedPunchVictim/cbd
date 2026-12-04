@@ -13,7 +13,9 @@ import { test } from '@japa/runner'
 import {
   namesFile,
   readSelection,
+  holdRunVariables,
   readSelectionPlan,
+  runVariable,
   readSelectionTests,
   writeSelection,
   scanFromEnv,
@@ -240,4 +242,24 @@ test('the light setting names whole spec files and single tests', () => {
 test('without the light setting every test is counted; a broken one fails loudly', () => {
   assert.equal(lightFromEnv({})('a', '/r/a.spec.ts'), false)
   assert.throws(() => lightFromEnv({ [LIGHT_ENV]: '/no/such/file' }), /CBD_LIGHT/)
+})
+
+// A runner that a test starts would inherit them: narrowed to this run's titles it
+// runs nothing and exits 0.
+test('held run variables stay readable here and are gone for a child', () => {
+  const env: NodeJS.ProcessEnv = { CBD_SHARD: '/s.ndjson', CBD_SELECTION: '/sel.json', OTHER: 'x' }
+  holdRunVariables(env)
+  holdRunVariables(env)
+  assert.equal(env.CBD_SHARD, undefined)
+  assert.equal(env.CBD_SELECTION, undefined)
+  assert.equal(runVariable('CBD_SHARD', env), '/s.ndjson')
+  assert.equal(runVariable('CBD_SELECTION', env), '/sel.json')
+  assert.equal(env.OTHER, 'x')
+
+  // The copy a child gets names this process, which it is not.
+  const child = { ...env, CBD_SELECTION_HELD: `${String(process.pid + 1)}:/sel.json` }
+  assert.equal(runVariable('CBD_SELECTION', child), undefined)
+  assert.equal(readSelectionPlan(child), undefined)
+  // A child that is itself told something obeys that.
+  assert.equal(runVariable('CBD_SELECTION', { ...child, CBD_SELECTION: '/new.json' }), '/new.json')
 })

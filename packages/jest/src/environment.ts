@@ -66,6 +66,8 @@ interface CoreAdapter {
   packageCodeRoots(moduleUrl: string, packageName: string): string[]
   scanFromEnv(): Record<string, unknown> | undefined
   granularityFromEnv(): 'group' | undefined
+  runVariable(name: 'CBD_SHARD' | 'CBD_SELECTION'): string | undefined
+  holdRunVariables(env?: NodeJS.ProcessEnv): void
 }
 
 let warnedGranularity = false
@@ -80,7 +82,7 @@ class CbdEnvironment extends TestEnvironment {
   #open = 0
   #refused = false
   #started = false
-  #whole: boolean
+  #whole = false
   /** `--bail` never starts the suites after a failing one, which then have no shard. */
   #bail: boolean
   #failed = false
@@ -88,16 +90,24 @@ class CbdEnvironment extends TestEnvironment {
   constructor(config: unknown, context: JestContextLike) {
     super(config as never, context as never)
     this.#file = absolute(context?.testPath ?? null)
-    this.#whole = selectedWhole(this.#file)
     this.#bail = ((config as { globalConfig?: { bail?: number } })?.globalConfig?.bail ?? 0) > 0
   }
 
   override async setup(): Promise<void> {
     await super.setup()
-    const base = process.env.CBD_SHARD
-    if (base === undefined || base === '') return
+    // Without any of these the environment stays inert and the core is not loaded.
+    // The held names are there once an earlier file of this process has run.
+    const told = ['CBD_SHARD', 'CBD_SELECTION', 'CBD_SHARD_HELD', 'CBD_SELECTION_HELD']
+    if (!told.some((name) => process.env[name])) return
 
     const core = (await importModule('@spikedpunch/cbd/adapter')) as CoreAdapter
+    const base = core.runVariable('CBD_SHARD')
+    this.#whole = selectedWhole(this.#file, core.runVariable('CBD_SELECTION'))
+    // A runner that a test starts must inherit neither, from the process's
+    // environment or from the test's own copy of it.
+    core.holdRunVariables()
+    core.holdRunVariables((this.global as unknown as { process: NodeJS.Process }).process.env)
+    if (base === undefined) return
     // Jest reports no suite boundary to this adapter, so a group request would
     // collapse the whole file into one window. Warn and record per test.
     if (core.granularityFromEnv() === 'group' && !warnedGranularity) {
@@ -246,9 +256,8 @@ function absolute(file: string | null): string | null {
 }
 
 /** Whether `CBD_SELECTION` names this test file to be run whole. */
-function selectedWhole(file: string | null): boolean {
-  const path = process.env.CBD_SELECTION
-  if (file === null || path === undefined || path === '') return false
+function selectedWhole(file: string | null, path: string | undefined): boolean {
+  if (file === null || path === undefined) return false
   const { files } = JSON.parse(readFileSync(path, 'utf8')) as { files?: string[] }
   return files?.some((named) => absolute(named) === file) ?? false
 }

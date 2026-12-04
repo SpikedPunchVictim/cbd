@@ -27,7 +27,7 @@
  * ```
  */
 import { rmSync } from 'node:fs'
-import { cutOffTest, realpath, writeCutOffShard } from '@spikedpunch/cbd/adapter'
+import { cutOffTest, realpath, runVariable, writeCutOffShard } from '@spikedpunch/cbd/adapter'
 import { shardPathFor } from './identity.js'
 
 /** Inherited by the test-file processes the runner spawns after loading this. */
@@ -141,8 +141,9 @@ export default async function* reporter(source: AsyncIterable<TestEvent>): Async
     }
   }
 
-  const base = process.env.CBD_SHARD
-  if (base !== undefined && base !== '') {
+  // Without isolation this is also the process that ran the tests, and holds both.
+  const base = runVariable('CBD_SHARD')
+  if (base !== undefined) {
     const shard = shardPathFor(base, 'node-test-runner')
     const cut = cutOffTests(verdicts, suites)
     const incomplete = broken.size > 0
@@ -153,7 +154,7 @@ export default async function* reporter(source: AsyncIterable<TestEvent>): Async
       yield `cbd: ${file} failed outside its tests, so this recording is incomplete.\n`
     }
   }
-  if (process.env.CBD_SELECTION !== undefined && !ran) {
+  if (runVariable('CBD_SELECTION') !== undefined && !ran) {
     yield `${SELECTION_RAN_NOTHING}\n`
     process.exitCode = 1
   }

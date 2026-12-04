@@ -138,6 +138,35 @@ export function scanFromEnv(env: NodeJS.ProcessEnv = process.env): ScanOptions |
  */
 export const SELECTION_ENV = 'CBD_SELECTION'
 
+/** What tells a runner to record or to narrow. */
+export type RunVariable = 'CBD_SHARD' | 'CBD_SELECTION'
+
+/** `name` as this process was given it, whether or not it has been held since. */
+export function runVariable(
+  name: RunVariable,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const value = env[name]
+  if (value !== undefined && value !== '') return value
+  const held = env[`${name}_HELD`]
+  const own = `${String(process.pid)}:`
+  return held?.startsWith(own) === true ? held.slice(own.length) : undefined
+}
+
+/**
+ * Takes the run variables out of the environment of the process that runs the
+ * tests. A runner that a test starts would otherwise narrow itself to this run's
+ * titles, run nothing and pass, or write into this run's shards.
+ */
+export function holdRunVariables(env: NodeJS.ProcessEnv = process.env): void {
+  for (const name of ['CBD_SHARD', 'CBD_SELECTION'] as const) {
+    const value = env[name]
+    if (value === undefined || value === '') continue
+    env[`${name}_HELD`] = `${String(process.pid)}:${value}`
+    delete env[name]
+  }
+}
+
 /** One test in a selection file, in the adapter-neutral form. */
 export interface SelectionTest {
   id: string
@@ -228,8 +257,8 @@ export function writeSelection(
  * is higher than failing now.
  */
 export function readSelectionPlan(env: NodeJS.ProcessEnv = process.env): SelectionPlan | undefined {
-  const path = env[SELECTION_ENV]
-  if (path === undefined || path === '') return undefined
+  const path = runVariable(SELECTION_ENV, env)
+  if (path === undefined) return undefined
 
   let parsed: unknown
   try {
@@ -279,7 +308,7 @@ function titlesOnly(env: NodeJS.ProcessEnv): SelectionPlan | undefined {
   const plan = readSelectionPlan(env)
   if (plan !== undefined && plan.files.length > 0) {
     throw new Error(
-      `cbd: the selection at ${String(env[SELECTION_ENV])} names whole test files, which a ` +
+      `cbd: the selection at ${String(runVariable(SELECTION_ENV, env))} names whole test files, which a ` +
         'filter on titles alone would not run in full; read it with readSelectionPlan',
     )
   }

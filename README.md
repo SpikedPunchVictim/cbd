@@ -380,6 +380,11 @@ example. An entry naming a test the map does not know forces a full run and warn
 `cbd collect` sets `CBD_SHARD`, `CBD_COMMIT` and (for a subset) `CBD_SELECTION` for the command it
 spawns, then builds the map.
 
+In the process that runs the tests, the adapter takes `CBD_SHARD` and `CBD_SELECTION` out of
+`process.env`. A runner that a test starts therefore runs in full and records nothing. Without that it
+would narrow itself to the outer run's titles, run nothing and exit 0. A test or hook that reads
+either variable no longer finds it.
+
 ## CLI
 
 ```sh

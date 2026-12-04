@@ -62,13 +62,17 @@ async function withSelection(
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-select-'))
   writeFileSync(join(dir, 'selection.json'), contents)
-  const previous = process.env.CBD_SELECTION
+  // The plugin holds what it reads, so the held copy is restored with it.
+  const names = ['CBD_SELECTION', 'CBD_SELECTION_HELD']
+  const previous = names.map((name) => process.env[name])
   process.env.CBD_SELECTION = join(dir, 'selection.json')
   try {
     await body()
   } finally {
-    if (previous === undefined) delete process.env.CBD_SELECTION
-    else process.env.CBD_SELECTION = previous
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name]
+      else process.env[name] = previous[index]
+    })
     rmSync(dir, { recursive: true, force: true })
   }
 }
