@@ -907,6 +907,36 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a deleted source with a same-named one elsewhere leaves its compiled tests', () => {
+    for (const twin of [true, false]) {
+      const { repo, a, cleanup } = prepared()
+      try {
+        const root = dirname(dirname(a))
+        // Characters git would read as a pattern.
+        const source = join(root, 'tests/[id].spec.ts')
+        const compiled = join(root, 'out/[id].spec.js')
+        repo.write('.gitignore', 'out/\n.cbd/\n')
+        repo.write('tests/[id].spec.ts', "test('x', () => {})\n")
+        if (twin) repo.write('e2e/[id].spec.ts', "test('y', () => {})\n")
+        repo.write('out/[id].spec.js', '// built\n')
+        const first = repo.commit('built')
+        const touches = [ref(a, 'add@0', 1, 3), ref(source, 'body@0', 1, 1)]
+        writeShard(repo.root, 'run.ndjson', shardText(first, [{ title: 'x', file: compiled, touches }]))
+        const cbd = createCbd({ root: repo.root })
+        cbd.build()
+        rmSync(join(root, 'out'), { recursive: true })
+        rmSync(source)
+        const next = repo.commit('gone')
+        writeShard(repo.root, 'run.ndjson', shardText(next, []))
+        cbd.build({ incremental: true })
+        const { map } = loadMap(repo.root, next)
+        assert.equal(map.tests.length + (map.nonGreen ?? []).length, twin ? 1 : 0, String(twin))
+      } finally {
+        cleanup()
+      }
+    }
+  })
+
   test('a run of all that leaves out nothing known clears partial, though tests failed', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

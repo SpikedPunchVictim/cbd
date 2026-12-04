@@ -98,7 +98,7 @@ if (
 function isolationNone(): boolean {
   // The command line wins over `NODE_OPTIONS`, so the last one given counts.
   const argv = [
-    ...(process.env.NODE_OPTIONS ?? '').split(/\s+/),
+    ...(process.env.NODE_OPTIONS ?? '').replace(/["']/g, '').split(/\s+/),
     ...process.execArgv,
     ...process.argv,
   ]

@@ -72,7 +72,7 @@ test('process isolation turned off in NODE_OPTIONS is noticed', () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       CBD_SELECTION: join(dir, 'selection.json'),
-      NODE_OPTIONS: '--test-isolation=none',
+      NODE_OPTIONS: '--test-isolation="none"',
     }
     delete env.CBD_SHARD
     delete env.CBD_SOCKET_DIR

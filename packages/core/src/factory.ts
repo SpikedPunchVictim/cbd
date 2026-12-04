@@ -553,20 +553,23 @@ function deletedTest(root: string, changes: readonly Change[] = []): (path: stri
       return from === undefined ? [] : [stem(from)]
     }),
   )
-  let listed: Set<string> | undefined
-  const left = (): Set<string> =>
-    (listed ??= new Set(
-      git(root, ['ls-files', '-z', '-co', '--exclude-standard'])
+  const left = (name: string): boolean => {
+    // Only files of this name: a large repository's whole list overflows the buffer.
+    const glob = `:(top,glob)**/${name.replace(/[*?[\\]/g, '\\$&')}`
+    try {
+      return git(root, ['ls-files', '-z', '-co', '--exclude-standard', '--', glob, `${glob}.*`])
         .split('\0')
-        .filter((file) => file !== '' && existsSync(join(root, file)))
-        .map(stem),
-    ))
+        .some((file) => file !== '' && stem(file) === name && existsSync(join(root, file)))
+    } catch {
+      return true // Not known to be gone.
+    }
+  }
   const answers = new Map<string, boolean>()
   return (path) => {
     if (existsSync(path)) return false
     let answer = answers.get(path)
     if (answer === undefined) {
-      answer = !gitIgnores(root, path) || (lost.has(stem(path)) && !left().has(stem(path)))
+      answer = !gitIgnores(root, path) || (lost.has(stem(path)) && !left(stem(path)))
       answers.set(path, answer)
     }
     return answer
