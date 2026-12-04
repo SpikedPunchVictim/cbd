@@ -539,6 +539,40 @@ function gitIgnores(root: string, path: string): boolean {
   }
 }
 
+const stem = (path: string): string => basename(path).replace(/\.[^.]+$/, '')
+
+/**
+ * Whether a test file is deleted. Compiled tests are missing until something builds
+ * them, so a missing file git ignores counts only when `changes` deleted a file of
+ * its name and no other of that name is left.
+ */
+function deletedTest(root: string, changes: readonly Change[] = []): (path: string) => boolean {
+  const lost = new Set(
+    changes.flatMap((change) => {
+      const from = change.status === 'D' ? change.path : change.from
+      return from === undefined ? [] : [stem(from)]
+    }),
+  )
+  let listed: Set<string> | undefined
+  const left = (): Set<string> =>
+    (listed ??= new Set(
+      git(root, ['ls-files', '-z', '-co', '--exclude-standard'])
+        .split('\0')
+        .filter((file) => file !== '' && existsSync(join(root, file)))
+        .map(stem),
+    ))
+  const answers = new Map<string, boolean>()
+  return (path) => {
+    if (existsSync(path)) return false
+    let answer = answers.get(path)
+    if (answer === undefined) {
+      answer = !gitIgnores(root, path) || (lost.has(stem(path)) && !left().has(stem(path)))
+      answers.set(path, answer)
+    }
+    return answer
+  }
+}
+
 function hasCommit(root: string, commit: string): boolean {
   try {
     git(root, ['cat-file', '-e', `${commit}^{commit}`])
@@ -1099,9 +1133,10 @@ export function createCbd(configured: CbdConfig): Cbd {
         const now = [...map.tests, ...(map.nonGreen ?? [])]
         const reportedNow = new Set(now.map(identity))
         const ran = new Set([...declared.keys(), ...now.map((test) => test.file)])
+        const gone = deletedTest(root)
         return (
           [...known.tests, ...(known.nonGreen ?? [])].every(
-            (test) => reportedNow.has(identity(test)) || (test.file !== null && !existsSync(test.file)),
+            (test) => reportedNow.has(identity(test)) || (test.file !== null && gone(test.file)),
           ) &&
           [...declared].every(([file, titles]) => [...titles].every((title) => !leftOut(file, title))) &&
           (known.partial ?? []).every((path) => ran.has(path) || !isSpec(path))
@@ -1117,11 +1152,12 @@ export function createCbd(configured: CbdConfig): Cbd {
         if (previous !== undefined) {
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
           const known = readMap(previous).map
+          const gone = deletedTest(root)
           carry = [...known.tests, ...(known.nonGreen ?? [])].some(
             (test) =>
               test.file !== null &&
               (!ran.has(test.file) || notRun(test.file, test.title)) &&
-              existsSync(test.file),
+              !gone(test.file),
           )
         }
       }
@@ -1138,7 +1174,9 @@ export function createCbd(configured: CbdConfig): Cbd {
           const stateRoot = resolve(root, stateDir)
           const changed = new Set<string>()
           const edits = new Map<string, NonNullable<Change['hunkEdits']>>()
-          for (const change of toAbsolute(changesSince({ root, since: base, outsideRoot: true }))) {
+          const since = toAbsolute(changesSince({ root, since: base, outsideRoot: true }))
+          const gone = deletedTest(root, since)
+          for (const change of since) {
             if (inside(change.path, stateRoot)) continue
             changed.add(change.path)
             edits.set(change.path, change.hunkEdits ?? [])
@@ -1153,7 +1191,7 @@ export function createCbd(configured: CbdConfig): Cbd {
           const ran = new Set([...map.tests, ...(map.nonGreen ?? [])].map((test) => test.file))
           const removed = (test: { file: string | null; title: string }): boolean =>
             test.file !== null &&
-            (!existsSync(test.file) || declared.get(test.file)?.has(test.title) === false)
+            (gone(test.file) || declared.get(test.file)?.has(test.title) === false)
           // A `refresh` test's evidence is old, not doubtful: not running it owes nothing.
           const optional = new Set(
             selection.reasons.flatMap((reason) => (reason.kind === 'refresh' ? reason.tests : [])),
@@ -1217,19 +1255,20 @@ export function createCbd(configured: CbdConfig): Cbd {
           ...map.load.map((entry) => entry[0]),
         ])
         // A compiled spec runs from build output git ignores, under the source's name.
-        const stem = (path: string): string => basename(path).replace(/\.[^.]+$/, '')
         const built = new Set(
           [...loaded].filter((file) => gitIgnores(root, file)).map((file) => stem(file)),
         )
-        const added = toAbsolute(changesSince({ root, since }))
+        const diff = toAbsolute(changesSince({ root, since }))
+        const gone = deletedTest(root, diff)
+        const added = diff
           .filter((change) => (change.status === 'A' || change.status === 'R') && isSpec(change.path))
           .map((change) => change.path)
         const owed = [...(readMap(since).map.unfinished ?? []), ...added].filter(
-          (file) => existsSync(file) && !loaded.has(file) && !built.has(stem(file)),
+          (file) => !gone(file) && !loaded.has(file) && !built.has(stem(file)),
         )
         unrun = [...new Set(owed)].sort()
         const unfinished = [
-          ...new Set([...(out.unfinished ?? []).filter((file) => existsSync(file)), ...unrun]),
+          ...new Set([...(out.unfinished ?? []).filter((file) => !gone(file)), ...unrun]),
         ].sort()
         delete out.unfinished
         if (unfinished.length > 0) out.unfinished = unfinished
@@ -1455,12 +1494,13 @@ export function createCbd(configured: CbdConfig): Cbd {
       }
       // A test whose file is gone cannot run again; naming it would only make a
       // runner report that nothing matched.
+      const gone = deletedTest(root, allChanges)
       const owed = (selection.owed ?? []).filter(
-        (entry) => entry.file === null || existsSync(entry.file),
+        (entry) => entry.file === null || !gone(entry.file),
       )
       if (owed.length > 0) selection.owed = owed
       else delete selection.owed
-      const whole = (selection.files ?? []).filter((file) => existsSync(file))
+      const whole = (selection.files ?? []).filter((file) => !gone(file))
       if (whole.length > 0) selection.files = whole
       else delete selection.files
       const indexed = selection.tests

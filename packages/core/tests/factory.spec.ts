@@ -846,6 +846,67 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a compiled spec that is only unbuilt is neither forgotten nor left unselected', () => {
+    const modes = [{}, { incremental: true }, { incremental: true, ranAll: true }]
+    for (const options of modes) {
+      for (const owed of [false, true]) {
+        for (const deleted of [false, true]) {
+          const { repo, a, spec, cleanup } = prepared()
+          try {
+            const root = dirname(dirname(a))
+            const other = join(root, 'tests/b.spec.ts')
+            const compiled = join(root, 'out/a.spec.js')
+            repo.write('.gitignore', 'out/\n.cbd/\n')
+            repo.write('tests/b.spec.ts', "test('b', () => {})\n")
+            repo.write('out/a.spec.js', '// built\n')
+            const first = repo.commit('built')
+            const touched = ref(a, 'add@0', 1, 3)
+            const record = (commit: string, tests: Array<[string, string]>, failing: string[]): void => {
+              const text = shardText(
+                commit,
+                tests.map(([title, file]) => ({
+                  title,
+                  file,
+                  touches: file === compiled ? [touched, ref(spec, 'body@0', 1, 1)] : [touched],
+                })),
+              )
+              const lines = text.split('\n').map((line) =>
+                failing.some((title) => line.includes(`"title":"${title}"`))
+                  ? line.replace('"status":"passed"', '"status":"failed"')
+                  : line,
+              )
+              writeShard(repo.root, 'run.ndjson', lines.join('\n'))
+            }
+            const cbd = createCbd({ root: repo.root })
+            record(first, [['a1', compiled], ['b1', other]], owed ? ['a1'] : [])
+            cbd.build()
+
+            rmSync(join(root, 'out'), { recursive: true })
+            if (deleted) rmSync(spec)
+            repo.write('notes.md', 'two\n')
+            const next = repo.commit('next')
+            record(next, [['b1', other]], options.ranAll === true ? ['b1'] : [])
+            cbd.build(options)
+
+            const { map } = loadMap(repo.root, next)
+            const known = [...map.tests, ...(map.nonGreen ?? [])].map((test) => test.title)
+            const label = JSON.stringify({ ...options, owed, deleted })
+            assert.equal(known.includes('a1'), !deleted, label)
+            repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+            const { selection } = cbd.select()
+            const named = [
+              ...selection.tests.map((index) => map.tests[index]!.title),
+              ...(selection.owed ?? []).map((test) => test.title),
+            ]
+            assert.equal(selection.mode === 'all' || named.includes('a1'), !deleted, label)
+          } finally {
+            cleanup()
+          }
+        }
+      }
+    }
+  })
+
   test('a run of all that leaves out nothing known clears partial, though tests failed', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

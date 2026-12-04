@@ -26,6 +26,10 @@ until a tag is pushed and the publish workflow runs.
   also inherited `CBD_SHARD`, and one that died could make the build refuse the whole run. Every
   adapter now takes both out of the test process's `process.env`; tests and hooks no longer see them.
 - `--require-selected` failed `collect` and `finish` for the tests of a deleted spec file.
+- A compiled test file that git ignores and that was not built at that moment counted as deleted. A
+  build forgot its tests, or `select` left an owed one out, and they were **missed** until a full
+  record. It now counts as deleted only when the diff deleted a source file of its name and no file
+  of that name is left. Otherwise it is kept until it is built or until `build --full`.
 - `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
 - A test file added or moved since the earlier map, that no command loaded, was left out of the new
   map and **missed** from then on: a suite missing from the commands, or a command cut short after a
