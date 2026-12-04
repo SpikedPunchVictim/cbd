@@ -17,6 +17,9 @@ until a tag is pushed and the publish workflow runs.
   same. Only the test process; see the README.
 - The config schema rejected `granularity: "group"`, which cbd accepts, so editors flagged it.
 - The README now says what selection assumes: a test runs the same code each time.
+- Vitest: a spec file with every test skipped made the build refuse the run. Add
+  `@spikedpunch/cbd-vitest/reporter` to `reporters` and it is built. The reporter no longer fails a
+  selection whose tests are there and skipped by their own source.
 - `--require-selected` failed `collect` and `finish` for the tests of a deleted spec file.
 - `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
 - A test file added or moved since the earlier map, that no command loaded, was left out of the new

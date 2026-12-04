@@ -59,8 +59,7 @@ Selection is applied by skipping an unselected test in `beforeEach`, before its 
 `-t` is a regex and arbitrary titles cannot be pasted into one safely. A statically skipped test opens
 no window.
 
-A selection that matches no test would skip every test, and Vitest exits 0 for an all-skipped run.
-To make that fail, add the reporter; it does nothing unless `CBD_SELECTION` is set:
+Add the reporter if the run is ever narrowed, or if a spec file has all its tests skipped:
 
 ```ts
 export default defineConfig({
@@ -70,6 +69,16 @@ export default defineConfig({
   },
 })
 ```
+
+It does two things:
+
+- **A selection that ran nothing fails the run.** Vitest exits 0 for an all-skipped run, so a
+  selection naming tests the suite no longer has would pass. Selected tests that their own source
+  skips (`.skip`, `.todo`) do not fail it, except under `-t`, a tag filter or `.only`.
+- **A wholly skipped spec file can be built.** Vitest runs no hook for such a file, so the setup
+  file cannot end its shard and `cbd build` refuses the run. The reporter ends it. It leaves it
+  alone after `--bail` or an abort cut the run short, and under `-t` or a tag filter: a file that a
+  filter emptied is still refused.
 
 ## Notes
 

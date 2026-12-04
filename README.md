@@ -173,7 +173,8 @@ pnpm exec cbd select                       # what would a change run?
 ```
 
 Vitest 3.2–5. One shard per test file, so parallel workers do not share a file. An unselected test
-is skipped before its window opens. [Adapter README](packages/vitest/README.md).
+is skipped before its window opens. A spec file with every test skipped also needs
+`reporters: ['default', '@spikedpunch/cbd-vitest/reporter']`. [Adapter README](packages/vitest/README.md).
 
 ### Jest
 
