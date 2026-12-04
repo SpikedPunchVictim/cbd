@@ -176,3 +176,31 @@ test('reports no missing generated text on a clean run', async () => {
     source.close()
   }
 })
+
+function calledThrice(): number {
+  return 3
+}
+
+/** The count V8 reported for `calledThrice` over three calls, or 0 if it was not reported. */
+function reportedFor(source: Awaited<ReturnType<typeof inProcessSource>>, light: boolean): number {
+  calledThrice()
+  calledThrice()
+  calledThrice()
+  const script = source.takeSync(light).find((entry) => entry.url === import.meta.url)
+  return script?.functions.find((fn) => fn.functionName === 'calledThrice')?.ranges[0]?.count ?? 0
+}
+
+// A light window asks V8 only whether each function ran, which lets it keep optimizing. The
+// argument to a take describes the window that take opens.
+test('a light window reports that a function ran, every time, and counting resumes after', async () => {
+  const source = await inProcessSource()
+  try {
+    source.takeSync(true)
+    assert.equal(reportedFor(source, true), 1, 'a light window reports ran, not how often')
+    // V8 reports a function once per yes/no session: without a restart this window loses it.
+    assert.equal(reportedFor(source, false), 1, 'a second light window must report it again')
+    assert.equal(reportedFor(source, false), 3, 'counting resumes once no light window is asked')
+  } finally {
+    source.close()
+  }
+})

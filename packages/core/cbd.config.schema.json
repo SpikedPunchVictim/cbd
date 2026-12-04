@@ -156,6 +156,24 @@
       "default": false,
       "description": "cbd collect fails, and builds nothing, when the run records no service shard: the service under test never attached."
     },
+    "fastRecording": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Opt-in. Record loop-heavy tests with yes/no coverage, which records the same functions and runs them faster. Only the test process is affected, and only with test granularity.",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Spec-file globs always recorded this way, for a first build that has no durations."
+        },
+        "slowerThanMs": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1000,
+          "description": "Other tests are recorded this way once their last recorded duration reaches this."
+        }
+      }
+    },
     "granularity": {
       "enum": ["test"],
       "default": "test",

@@ -1267,6 +1267,11 @@ selector does not implement, is an error rather than a silent fallback. `granula
 union); an adapter with no group boundary warns and records per test rather than collapsing the
 run into one window.
 
+`fastRecording` (opt-in) records chosen tests with `callCount: false`, which lets V8 optimize the
+code under test. V8 then reports a function once and may inline it afterwards, so a window is only
+complete if coverage was restarted (`stopPreciseCoverage`, `startPreciseCoverage`) at the take that
+opened it. The in-process source does that whenever the window it closes or opens is yes/no.
+
 ### 9.4 Library use
 
 ```ts

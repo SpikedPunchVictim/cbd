@@ -34,6 +34,7 @@ interface Logged {
   inspect: string | null
   allowRemote: string | null
   granularity: string | null
+  light: { files: string[]; tests: Array<[string, string]> } | null
 }
 
 function logOf(path: string): Logged {
@@ -145,6 +146,35 @@ test.group('cbd collect', () => {
       assert.equal(logOf(join(grouped.root, 'log.ndjson')).granularity, 'group')
     } finally {
       grouped.cleanup()
+    }
+  })
+
+  test('fastRecording tells the test process which files and slow tests to record lightly', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      const log = join(root, 'log.ndjson')
+      const lightWith = (fastRecording: object | undefined): Logged['light'] => {
+        repo.write('cbd.config.json', JSON.stringify(fastRecording === undefined ? {} : { fastRecording }))
+        rmSync(log, { force: true })
+        const result = invoke(root, 'collect', '--no-select', '--no-build', '--', process.execPath, runner, log, a, spec)
+        assert.equal(result.code, EXIT.ok, result.err.join('\n'))
+        return logOf(log).light
+      }
+      const both = [[spec, 'adds'], [spec, 'reads']]
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+
+      assert.equal(lightWith(undefined), null)
+      // The recorded tests took 1 ms.
+      assert.deepEqual(lightWith({ files: ['tests/a*'], slowerThanMs: 5 }), {
+        files: [join(root, 'tests/a*')],
+        tests: [],
+      })
+      assert.deepEqual(lightWith({ slowerThanMs: 1 })!.tests, both)
+      // A listed test runs faster in light mode, so it is kept until far below.
+      assert.deepEqual(lightWith({ slowerThanMs: 10 })!.tests, both)
+      assert.deepEqual(lightWith({ slowerThanMs: 100 })!.tests, [])
+    } finally {
+      cleanup()
     }
   })
 

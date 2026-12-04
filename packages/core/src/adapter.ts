@@ -76,6 +76,8 @@ export {
   GRANULARITY_ENV,
   granularityFromEnv,
   INCLUDE_SELF_ENV,
+  LIGHT_ENV,
+  lightFromEnv,
   namesFile,
   readSelection,
   readSelectionPlan,

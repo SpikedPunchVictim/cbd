@@ -95,6 +95,11 @@ export interface CbdConfig {
   /** `cbd collect` fails, and builds nothing, when the run records no service shard. */
   requireService?: boolean
   /**
+   * Record these spec files (absolute globs), and tests last recorded at
+   * `slowerThanMs` or longer, with yes/no coverage. `cbd` passes it on in `CBD_LIGHT`.
+   */
+  fastRecording?: { files: string[]; slowerThanMs: number }
+  /**
    * `build` refuses, naming the files, when anything the map depends on has
    * uncommitted changes. For a shared `mapsDir`, where every worktree at that
    * commit would read the map.

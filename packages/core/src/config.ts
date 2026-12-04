@@ -77,6 +77,12 @@ export interface CbdConfigFile {
   requireService?: boolean
   /** `build` refuses when the map would describe uncommitted changes. */
   requireClean?: boolean
+  /**
+   * Opt-in: record loop-heavy tests with yes/no coverage, which runs them faster.
+   * `files` are spec-file globs always recorded that way; any other test is, once
+   * its last recorded duration reaches `slowerThanMs` (default 1000).
+   */
+  fastRecording?: { files?: string[]; slowerThanMs?: number }
 }
 
 export interface LoadedConfig {
@@ -106,6 +112,7 @@ const KEYS = new Set([
   'mapsDir',
   'granularity',
   'requireService',
+  'fastRecording',
   'requireClean',
 ])
 
@@ -253,6 +260,7 @@ export function parseConfig(raw: unknown, root: string, path: string = configPat
   const mapsDir = file.mapsDir
   if (typeof mapsDir === 'string') checkMapsDir(mapsDir, canonical, `${path} "mapsDir"`)
   const select = selectFrom(file, canonical, path)
+  const fast = fastRecording(file.fastRecording, canonical, path)
   return {
     root: canonical,
     ...(file.stateDir === undefined ? {} : { stateDir: file.stateDir as string }),
@@ -260,6 +268,7 @@ export function parseConfig(raw: unknown, root: string, path: string = configPat
     ...(file.granularity === undefined ? {} : { granularity: file.granularity as 'test' | 'group' }),
     ...(file.requireService === undefined ? {} : { requireService: file.requireService as boolean }),
     ...(file.requireClean === undefined ? {} : { requireClean: file.requireClean as boolean }),
+    ...(fast === undefined ? {} : { fastRecording: fast }),
     ...(Object.keys(select).length === 0 ? {} : { select }),
   }
 }
@@ -276,6 +285,22 @@ function checkKnownKeys(file: Record<string, unknown>, path: string): void {
   for (const key of Object.keys(file)) {
     if (!KEYS.has(key)) throw new Error(`cbd: ${path} has an unknown key "${key}"`)
   }
+}
+
+function fastRecording(raw: unknown, root: string, path: string): CbdConfig['fastRecording'] {
+  if (raw === undefined) return undefined
+  const where = `${path} "fastRecording"`
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`cbd: ${where} must be an object`)
+  }
+  const { files, slowerThanMs = 1000, ...rest } = raw as Record<string, unknown>
+  const unknown = Object.keys(rest)[0]
+  if (unknown !== undefined) throw new Error(`cbd: ${where} has an unknown key "${unknown}"`)
+  if (typeof slowerThanMs !== 'number' || !(slowerThanMs >= 0)) {
+    throw new Error(`cbd: ${where}.slowerThanMs must be a number of at least 0`)
+  }
+  const globs = strings(files, 'fastRecording.files', path) ?? []
+  return { files: absoluteGlobs(root, globs), slowerThanMs }
 }
 
 function checkScalars(file: Record<string, unknown>, path: string): void {

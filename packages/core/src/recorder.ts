@@ -56,7 +56,7 @@ import { FileCache, sameLineStarts } from './line-index.js'
 import { scriptPrefilter, type ScanOptions } from './normalize.js'
 import { withoutReadTracking } from './read-tracker.js'
 import { activateRecordSink } from './record.js'
-import { hashEnvValue } from './env.js'
+import { hashEnvValue, lightFromEnv } from './env.js'
 import { canonicalRules, createRelocator, type RelocationRule } from './relocate.js'
 import { sourceMapUrlOf } from './source-maps.js'
 import {
@@ -142,6 +142,11 @@ export interface RecorderOptions {
    * which is why the mode is opted into by the adapter rather than guessed here.
    */
   granularity?: 'test' | 'group'
+  /**
+   * Which tests to record with yes/no coverage. Read from `CBD_LIGHT` when absent,
+   * so no adapter has to pass it. Only a source that takes synchronously honours it.
+   */
+  light?: (title: string, file: string | null) => boolean
 }
 
 /**
@@ -430,7 +435,11 @@ interface Windows {
    * the reply lands for a queued one — so anything it reads from the surrounding
    * scope is read at two different points in the run. Capture first, build second.
    */
-  commitWindow(build: (capture: ProjectedCapture) => ShardRecord | ShardRecord[] | null): void
+  commitWindow(
+    build: (capture: ProjectedCapture) => ShardRecord | ShardRecord[] | null,
+    /** The window this boundary opens may be recorded with yes/no coverage. */
+    light?: boolean,
+  ): void
   /**
    * The end of the run: let every window settle, prepare the source (generated
    * script text), then write the table updates and the footer.
@@ -501,10 +510,10 @@ function syncWindows(source: Source, sink: ShardSink, project: Projector): Windo
     commit(record) {
       sink.append(JSON.stringify(record))
     },
-    commitWindow(build) {
+    commitWindow(build, light) {
       let capture: RawCapture
       try {
-        capture = { coverage: source.takeSync(), ids: [], requests: [] }
+        capture = { coverage: source.takeSync(light), ids: [], requests: [] }
       } catch {
         // A dead inspector session must not take the test run down with it. An
         // empty window under-selects for that test, so the loss is counted and the
@@ -687,6 +696,7 @@ export class Recorder {
   #releaseSink: (() => void) | null = null
   #owners: OwnerIndex | undefined
   #granularity: 'test' | 'group'
+  #light: (title: string, file: string | null) => boolean
   /**
    * Tests that finished since the last take, in group mode.
    *
@@ -705,6 +715,7 @@ export class Recorder {
     this.#now = options.now ?? Date.now
     this.#owners = options.owners
     this.#granularity = options.granularity ?? 'test'
+    this.#light = options.light ?? lightFromEnv()
 
     const scan = options.scan ?? {}
     // Canonical now: a deployed copy may be gone by build time.
@@ -725,7 +736,7 @@ export class Recorder {
    * boundary produced. It must stay a pure function of that capture, for the same
    * reason the old builder did: a queued source runs it whenever the reply lands.
    */
-  #emit(build: (capture: ProjectedCapture) => ShardRecord | null): void {
+  #emit(build: (capture: ProjectedCapture) => ShardRecord | null, light = false): void {
     this.#windows.commitWindow((capture) => {
       const records: ShardRecord[] = []
       const ordinary = build(capture)
@@ -741,7 +752,7 @@ export class Recorder {
       }
       records.push(...this.#attributed(groups))
       return records.length === 0 ? null : records
-    })
+    }, light)
   }
 
   /**
@@ -786,7 +797,7 @@ export class Recorder {
     return records
   }
 
-  #bucket(kind: 'load' | 'between' | 'teardown'): void {
+  #bucket(kind: 'load' | 'between' | 'teardown', light = false): void {
     this.#emit((capture) => {
       // Reads a service made outside any test (its startup config, a file between
       // tests, at teardown) arrive with this window. Without them a change to that
@@ -802,7 +813,7 @@ export class Recorder {
         ...(reads.length === 0 ? {} : { reads }),
         ...(dirReads.length === 0 ? {} : { dirReads }),
       }
-    })
+    }, light)
   }
 
   /**
@@ -974,15 +985,18 @@ export class Recorder {
     // Imports are over, so the spec's import-phase reads are complete. Commit
     // them before the first window: they are a plain record, not a capture.
     this.#flushSpecReads()
+    // This take opens the test's own window, so the mode is chosen here. A group
+    // window holds many tests, so group mode is always counted.
+    const light = this.#granularity === 'test' && this.#light(title, file)
     // The first test's start is the moment the load phase ends: everything the
     // process executed up to here is module import, which is `@load`.
     if (!this.#loadCaptured) {
       this.#loadCaptured = true
-      this.#bucket('load')
+      this.#bucket('load', light)
     } else if (this.#granularity === 'test') {
       // In group mode the gap belongs to the window of the group that follows:
       // the next take covers it (a group window cannot split its own interval).
-      this.#bucket('between')
+      this.#bucket('between', light)
     }
     const key = `${file ?? ''}\u0000${title}`
     const seen = this.#ordinals.get(key) ?? 0

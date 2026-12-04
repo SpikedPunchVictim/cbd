@@ -26,8 +26,9 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { matchesAnyGlob } from './glob.js'
 import type { ScanOptions } from './normalize.js'
-import { realpath } from './paths.js'
+import { canonicalPath, realpath } from './paths.js'
 
 /**
  * Set to `1`/`true` when the tool's own code is the code under test.
@@ -48,6 +49,44 @@ export const INCLUDE_SELF_ENV = 'CBD_INCLUDE_SELF'
  * which `collect` only starts.
  */
 export const GRANULARITY_ENV = 'CBD_GRANULARITY'
+
+/**
+ * A file naming the tests to record with yes/no coverage: `{ files, tests }`, where
+ * `files` are absolute globs of spec files and `tests` are `[file, title]` pairs.
+ *
+ * `cbd` writes it when the config has `fastRecording`. Without it every test is
+ * counted, which records the same functions and is only slower for loop-heavy tests.
+ */
+export const LIGHT_ENV = 'CBD_LIGHT'
+
+export interface LightSetting {
+  files: string[]
+  tests: Array<[file: string, title: string]>
+}
+
+/** Whether a test's window should be a light one. A set but unreadable setting throws. */
+export function lightFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): (title: string, file: string | null) => boolean {
+  const path = env[LIGHT_ENV]
+  if (path === undefined || path === '') return () => false
+  let setting: LightSetting
+  try {
+    setting = JSON.parse(readFileSync(path, 'utf8')) as LightSetting
+    if (!Array.isArray(setting.files) || !Array.isArray(setting.tests)) {
+      throw new Error('expected "files" and "tests" arrays')
+    }
+  } catch (error) {
+    throw new Error(`cbd: cannot read ${LIGHT_ENV} (${path}): ${String(error)}`)
+  }
+  const tests = new Set(setting.tests.map(([file, title]) => `${file}\u0000${title}`))
+  return (title, file) => {
+    if (file === null) return false
+    // The setting names files as the map does, by their canonical paths.
+    const path = canonicalPath(file)
+    return tests.has(`${path}\u0000${title}`) || matchesAnyGlob(path, setting.files) !== null
+  }
+}
 
 /** The configured granularity, or `undefined` for the default (`test`). */
 export function granularityFromEnv(env: NodeJS.ProcessEnv = process.env): 'group' | undefined {

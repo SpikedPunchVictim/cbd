@@ -391,3 +391,20 @@ test('an empty include or exclude is refused instead of matching nothing', () =>
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('fastRecording is off unless named, and its globs are rooted', () => {
+  const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-config-light-')))
+  try {
+    assert.equal(parseConfig({}, root).fastRecording, undefined)
+    assert.deepEqual(parseConfig({ fastRecording: {} }, root).fastRecording, { files: [], slowerThanMs: 1000 })
+    assert.deepEqual(
+      parseConfig({ fastRecording: { files: ['tests/rules*'], slowerThanMs: 250 } }, root).fastRecording,
+      { files: [join(root, 'tests/rules*')], slowerThanMs: 250 },
+    )
+    for (const bad of [true, [], { file: [] }, { files: 'x' }, { slowerThanMs: -1 }, { slowerThanMs: '1' }]) {
+      assert.throws(() => parseConfig({ fastRecording: bad }, root), /fastRecording/, JSON.stringify(bad))
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

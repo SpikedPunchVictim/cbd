@@ -316,6 +316,34 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `sharedState` | Globs of files whose state tests share; a selected test that touched one pulls in every test that touched it (reason `shared-state`). Opt-in. |
 | `emitCheck` | `{ "<glob>": { "tsconfig": "...", "typescript": "5.9.3" } }`: transpile a modified TypeScript file with the project's own pinned compiler, and skip module-scope escalation when the runtime output is unchanged. A version mismatch skips the check with a warning. |
 | `granularity` | `"test"` (default; one window per test) or `"group"` (one window per runner group, far fewer takes, over-selects within a group). japa and mocha's `auto` end groups; Jest, Vitest and `node:test` warn and record per test. `cbd collect` passes it as `CBD_GRANULARITY`. |
+| `fastRecording` | Off unless present. `{ "files": ["glob"], "slowerThanMs": 1000 }`, both optional. See [Faster recording of loop-heavy tests](#faster-recording-of-loop-heavy-tests). |
+
+### Faster recording of loop-heavy tests
+
+Recording asks V8 for call counts, which stops it optimizing the code under test. A test that loops
+over the same functions can run many times slower recorded than plain. `fastRecording` records such
+tests with yes/no coverage instead: which functions ran, not how often. The map is the same.
+
+```json
+"fastRecording": { "files": ["tests/rules*.spec.ts"] }
+```
+
+Switching a window to yes/no coverage restarts V8's coverage, which costs time before and after the
+test: a few milliseconds in a small process, 100–200 ms in a large one. So it is chosen per test:
+
+- every test in a spec file matching `files` (useful for a first build, which has no durations).
+  Quick tests in a listed file pay the switching cost too, so drop the list once a map exists unless
+  most of the file's tests loop;
+- any other test whose duration in the nearest map is at least `slowerThanMs` (default 1000). It
+  stays chosen until it takes under a tenth of that, since it runs faster once chosen.
+
+Limits:
+
+- Only the test process is affected. Instrumented services, child processes and remote inspector
+  targets are counted as before.
+- Only with `granularity: "test"`.
+- `cbd collect`, `run`, `update` and `verify` apply it, by writing `<stateDir>/light.json` and
+  naming it in `CBD_LIGHT`. A run started without them records every test with counts.
 
 ### Files coverage cannot see
 
@@ -342,6 +370,7 @@ example. An entry naming a test the map does not know forces a full run and warn
 | `CBD_SHARD` | adapters | Base path for coverage shards; the adapter may write one beside it per test file (Vitest). Unset means the adapter is inert. |
 | `CBD_COMMIT` | adapters | The commit the recording belongs to. Defaults to `unknown`. |
 | `CBD_SELECTION` | adapters | A JSON file `{ "titles": string[] }`; the run is narrowed to those tests. |
+| `CBD_LIGHT` | adapters | A JSON file `{ "files": [], "tests": [] }` naming the tests to record with yes/no coverage. Written by `cbd` from `fastRecording`. |
 | `CBD_SOCKET_DIR` | instrument, japa | Directory of the instrumented service's socket; declares that a service should be recorded. |
 | `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO` | adapters, build | Map a deployed copy's paths back to the checkout. Each shard keeps the rule it was recorded under. |
 | `CBD_INCLUDE_SELF` | adapters | `1` keeps CBD's own code in the map when CBD records its own suites (dogfooding). Off by default. |

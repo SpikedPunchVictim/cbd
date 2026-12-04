@@ -30,23 +30,26 @@
  * after the suite had started.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
   GRANULARITY_ENV,
   INSPECT_ALLOW_REMOTE_ENV,
   INSPECT_ENV,
+  LIGHT_ENV,
   SELECTION_ENV,
   StaleShardError,
   allowRemoteFromEnv,
   assertInspectorUnheld,
+  loadMap,
   mapPath,
   nearestMapCommit,
   parseInspectorTarget,
   writeSelection,
   type Cbd,
   type CbdConfig,
+  type LightSetting,
 } from '@spikedpunch/cbd'
 import { deletedSince, notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
 import { logSelection } from './selection-log.js'
@@ -210,7 +213,57 @@ export function childEnv(
   // with no group wiring must not claim it.
   if (options.config.granularity === 'group') env[GRANULARITY_ENV] = 'group'
   else delete env[GRANULARITY_ENV]
+  const light = writeLightSetting(options.config)
+  if (light === undefined) delete env[LIGHT_ENV]
+  else env[LIGHT_ENV] = light
   return env
+}
+
+/**
+ * Writes what `fastRecording` asks the test process to record lightly, and returns
+ * the file's path.
+ *
+ * A listed test runs faster, often fast enough that its new duration would not list
+ * it again, so it stays listed until it takes under a tenth of the threshold. Both
+ * modes record the same functions: a missing or stale entry only costs time.
+ */
+function writeLightSetting(config: CbdConfig): string | undefined {
+  const fast = config.fastRecording
+  if (fast === undefined) return undefined
+  const stateDir = config.stateDir ?? '.cbd'
+  const path = join(config.root, stateDir, 'light.json')
+  const key = (file: string, title: string): string => `${file}\u0000${title}`
+
+  let listed = new Set<string>()
+  let durations: Array<{ file: string; title: string; ms: number }> = []
+  // Neither file is required. Without them fewer tests are listed, and the commands
+  // that need a map report a broken one themselves.
+  try {
+    const previous = JSON.parse(readFileSync(path, 'utf8')) as LightSetting
+    listed = new Set(previous.tests.map(([file, title]) => key(file, title)))
+  } catch {}
+  try {
+    const base = nearestMapCommit(config.root, stateDir, config.mapsDir)
+    if (base !== undefined) {
+      durations = loadMap(config.root, base, stateDir, config.mapsDir).map.tests.flatMap((test) =>
+        test.file === null ? [] : [{ file: test.file, title: test.title, ms: test.durationMs ?? 0 }],
+      )
+    }
+  } catch {}
+
+  const tests = new Map<string, [string, string]>()
+  for (const { file, title, ms } of durations) {
+    const id = key(file, title)
+    const threshold = listed.has(id) ? fast.slowerThanMs / 10 : fast.slowerThanMs
+    if (ms >= threshold) tests.set(id, [file, title])
+  }
+  const setting: LightSetting = { files: fast.files, tests: [...tests.values()] }
+  mkdirSync(dirname(path), { recursive: true })
+  // Renamed into place: another run in this checkout may be reading it.
+  const temporary = `${path}.${String(process.pid)}.tmp`
+  writeFileSync(temporary, JSON.stringify(setting))
+  renameSync(temporary, path)
+  return path
 }
 
 /**

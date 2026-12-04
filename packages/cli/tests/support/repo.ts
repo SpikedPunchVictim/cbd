@@ -142,6 +142,7 @@ appendFileSync(
     inspect: process.env.CBD_INSPECT ?? null,
     allowRemote: process.env.CBD_INSPECT_ALLOW_REMOTE ?? null,
     granularity: process.env.CBD_GRANULARITY ?? null,
+    light: process.env.CBD_LIGHT === undefined ? null : JSON.parse(readFileSync(process.env.CBD_LIGHT, 'utf8')),
   }) + '\\n',
 )
 

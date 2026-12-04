@@ -18,6 +18,8 @@ import {
   writeSelection,
   scanFromEnv,
   granularityFromEnv,
+  lightFromEnv,
+  LIGHT_ENV,
   GRANULARITY_ENV,
   INCLUDE_SELF_ENV,
   SELECTION_ENV,
@@ -218,4 +220,24 @@ test('granularity is opt-in: only "group" leaves the default behind', () => {
   assert.equal(granularityFromEnv({ [GRANULARITY_ENV]: 'test' }), undefined)
   assert.equal(granularityFromEnv({ [GRANULARITY_ENV]: 'group' }), 'group')
   assert.equal(granularityFromEnv({ [GRANULARITY_ENV]: 'anything' }), undefined)
+})
+
+test('the light setting names whole spec files and single tests', () => {
+  const { dir, cleanup } = tempDir()
+  try {
+    const path = join(dir, 'light.json')
+    writeFileSync(path, JSON.stringify({ files: ['/r/tests/rules*'], tests: [['/r/tests/a.spec.ts', 'slow']] }))
+    const light = lightFromEnv({ [LIGHT_ENV]: path })
+    assert.equal(light('anything', '/r/tests/rules.spec.ts'), true)
+    assert.equal(light('slow', '/r/tests/a.spec.ts'), true)
+    assert.equal(light('quick', '/r/tests/a.spec.ts'), false)
+    assert.equal(light('slow', null), false)
+  } finally {
+    cleanup()
+  }
+})
+
+test('without the light setting every test is counted; a broken one fails loudly', () => {
+  assert.equal(lightFromEnv({})('a', '/r/a.spec.ts'), false)
+  assert.throws(() => lightFromEnv({ [LIGHT_ENV]: '/no/such/file' }), /CBD_LIGHT/)
 })

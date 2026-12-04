@@ -140,6 +140,9 @@ export {
  */
 export {
   GRANULARITY_ENV,
+  LIGHT_ENV,
+  lightFromEnv,
+  type LightSetting,
   SELECTION_ENV,
   writeSelection,
   type SelectionFile,

@@ -1418,3 +1418,30 @@ test('a service read taken in the load, between and teardown windows is recorded
     ['/svc/dir'],
   )
 })
+
+// Which window is light is decided at the take that opens it, so the flag a test's own
+// window gets travels with the take at `testStart`, and every other window is counted.
+test('only a window opened for a light test asks the source for yes/no coverage', () => {
+  const asked: boolean[] = []
+  const source: Source = {
+    ...scriptedSource([[]]),
+    takeSync: (light) => {
+      asked.push(light === true)
+      return []
+    },
+  }
+  const recorder = new Recorder({
+    source,
+    sink: new StringSink(),
+    commit: 'c0ffee',
+    light: (title) => title === 'slow',
+  })
+  recorder.runStart()
+  for (const title of ['slow', 'quick', 'slow']) {
+    recorder.testStart(title, null)
+    recorder.testEnd(title, 'passed')
+  }
+  recorder.runEnd()
+  // load/between take, then the take closing the test, per test; then teardown
+  assert.deepEqual(asked, [true, false, false, false, true, false, false])
+})

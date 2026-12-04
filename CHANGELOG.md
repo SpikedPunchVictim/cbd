@@ -12,6 +12,9 @@ until a tag is pushed and the publish workflow runs.
 
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
+- `fastRecording` (config, off by default) records tests that took a second or more, and the spec
+  files you list, with V8's yes/no coverage. Loop-heavy tests record much faster and the map is the
+  same. Only the test process; see the README.
 - `--require-selected` failed `collect` and `finish` for the tests of a deleted spec file.
 - `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
 - A test file added or moved since the earlier map, that no command loaded, was left out of the new
