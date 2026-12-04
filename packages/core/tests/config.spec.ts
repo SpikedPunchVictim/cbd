@@ -6,7 +6,7 @@
  * policy value outside the two the selector implements is refused too.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { realpath } from '../src/paths.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -406,5 +406,22 @@ test('fastRecording is off unless named, and its globs are rooted', () => {
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// An editor validates the file against the shipped schema, so a value the loader
+// takes must not be flagged there.
+test('the schema offers the granularities the loader accepts', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../cbd.config.schema.json', import.meta.url), 'utf8')) as {
+    properties: { granularity: { enum: string[] } }
+  }
+  const { root, cleanup } = tempRoot()
+  try {
+    assert.deepEqual(schema.properties.granularity.enum, ['test', 'group'])
+    for (const granularity of schema.properties.granularity.enum) {
+      assert.equal(parseConfig({ granularity }, root).granularity, granularity)
+    }
+  } finally {
+    cleanup()
   }
 })

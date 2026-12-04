@@ -15,6 +15,8 @@ until a tag is pushed and the publish workflow runs.
 - `fastRecording` (config, off by default) records tests that took a second or more, and the spec
   files you list, with V8's yes/no coverage. Loop-heavy tests record much faster and the map is the
   same. Only the test process; see the README.
+- The config schema rejected `granularity: "group"`, which cbd accepts, so editors flagged it.
+- The README now says what selection assumes: a test runs the same code each time.
 - `--require-selected` failed `collect` and `finish` for the tests of a deleted spec file.
 - `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
 - A test file added or moved since the earlier map, that no command loaded, was left out of the new

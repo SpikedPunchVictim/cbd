@@ -175,9 +175,9 @@
       }
     },
     "granularity": {
-      "enum": ["test"],
+      "enum": ["test", "group"],
       "default": "test",
-      "description": "Only test-level windows are implemented. 'group' is a B2 lever and is rejected rather than ignored."
+      "description": "When a coverage window is taken: per test, or once per runner group, which takes far less often and over-selects within a group. Adapters without a group boundary warn and record per test."
     }
   }
 }
