@@ -461,6 +461,12 @@ An adapter's whole job: compute a test identity, call the Recorder at the right 
 every per-test handler synchronous — in a framework that does not await its events, a handler that
 awaits would take coverage after the next test has started. Target size: 100–200 lines each.
 
+**The run's variables stay with the run.** In the process that runs the tests, an adapter moves
+`CBD_SHARD` and `CBD_SELECTION` out of `process.env` (`holdRunVariables`, read back with
+`runVariable`). A runner that a test starts would otherwise narrow itself to the outer run's titles,
+run nothing and exit `0`, and write into the outer recording. A process that only passes them on to
+its workers keeps them.
+
 **The contract (version 1).** Every adapter reports the same three things, and the rest of the
 toolchain consumes only those:
 
@@ -897,7 +903,10 @@ overlaps and the run did not re-record is dropped, and every file it used — it
 marked `partial`; a later change to a partial file, or to anything under a partial directory, forces
 `mode: all` with reason `partial`. The marker survives a chain of
 incremental builds: a later run cannot heal a test that is absent from the map, because there is no
-window to re-record. A dropped test that declared an opaque dependency keeps that declaration with no
+window to re-record. A run given no selection can (`ranAll`, which `finish`, `collect` and `update`
+set past recorded failures): when every test the base knows reported again, passed or not, or its
+file is gone, nothing declared and meant to run was left out, and every spec still marked `partial`
+ran, nothing is carried. Without it one test that keeps failing would keep the markers for ever. A dropped test that declared an opaque dependency keeps that declaration with no
 evidence attached — its stale ranges and reads still go — so any in-scope change continues to select
 it. The earlier map's `@load`/`@between`/`@teardown`
 buckets and its per-shard load attribution are carried for the tests that are carried: a function that
@@ -1122,6 +1131,14 @@ export type Reason =
   | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'chain-expired' | 'always-unknown' | 'config-changed' | 'resolution' | 'nothing-to-name'; file?: string }
 ```
 
+**Splitting a subset over jobs.** `select({ split: { index, total } })` (`--split <i>/<n>`) narrows
+the answer to one job's share: whole test files, assigned heaviest first to the lightest job by the
+map's recorded durations (a test without one counts as the average). Paths are taken relative to the
+root, so two checkouts of one commit divide alike. The result carries `splitKey`, a short hash of the
+number of jobs and of every file's weight: jobs that divided the same work the same way agree on it,
+and nothing else in the answer can show that they did not. `--split-key <key>` makes a job whose key
+differs exit `1` and write no selection. A share can be empty. `all` is not split and has no key.
+
 ### 8.5 Other queries
 
 `cbd`'s verbs and the exported API answer the map's two directions. The map on disk is
@@ -1213,6 +1230,8 @@ cbd verify --since <ref> -- <full test command>
 cbd select --commit <a> --against <b>   what two maps choose for one change
 cbd doctor [--commit <sha>]             what stands between the map and a narrow answer
 cbd begin / run / finish            one selection and one map over several commands
+cbd update --suite <name>=<glob,...> ... -- <command with {suite}>
+      begin, one run per suite that has a selected test, and finish
 cbd gc [--keep <n>]                 prune old shards and maps
 cbd mcp                             start the MCP server (stdio)
 ```
@@ -1221,11 +1240,19 @@ Output follows one rule: **quiet by default, JSON on request.** A human or an ag
 per question; `--format json` gives everything.
 
 Implemented today: `build`, `select`, `explain`, `reaches`, `stats`, `verify`, `collect`, `begin`,
-`run`, `finish`, `doctor` and `gc`, in `@spikedpunch/cbd-cli`. `mcp` is not built yet, and the argument
+`run`, `finish`, `update`, `doctor` and `gc`, in `@spikedpunch/cbd-cli`. `mcp` is not built yet, and the argument
 formats below `json` are not implemented either — selection reaches japa through the plugin and
 mocha through `auto`, not through `--tests` (see §7.1, §7.5). `collect` resolves the selection before it spawns the suite and passes
 the subset as a file named by `CBD_SELECTION`; a runner that does not read it runs the full suite,
 which is safe over-selection rather than a miss.
+
+`cbd update` keeps a map current without a full run. The suites are given on the command line, each
+as a name and the globs of its test files, with one command template. It runs them one after another,
+only those with a selected test, edited test files whole (`testFilePolicy` `known` is read as
+`file`), and every suite for `all`. It stops before running anything when it could not answer
+safely: an uncommitted file (under the root, or outside it and run by the map), a test file the map
+knows that no suite claims while the answer is `all`, or selected tests of which none is in a suite.
+A session replaced by a second `begin` or `update` stops without building.
 
 ### 9.3 Configuration — `cbd.config.json` at the repo root, committed
 
