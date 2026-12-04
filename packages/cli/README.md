@@ -210,7 +210,9 @@ tests are carried over, not dropped (`cbd build --full` starts clean). There is 
 A test file added or moved since the earlier map, that no command loaded, is listed as `never run`.
 The map keeps it: every later selection with a change to answer runs it whole until it has run, and
 `--require-selected` fails `finish` for it. It is recognised by `select.testFiles` and by defining
-tests, so narrow `testFiles` if other files are listed.
+tests, so narrow `testFiles` if other files are listed. Build output that git ignores counts for the
+spec of the same name. Where several specs share a name and fewer outputs of it ran, cbd cannot tell
+which they came from and lists each one it did not see loaded.
 
 ### `cbd update`
 

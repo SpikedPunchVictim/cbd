@@ -535,6 +535,17 @@ function gitIgnores(root: string, path: string): boolean {
 
 const stem = (path: string): string => basename(path).replace(/\.[^.]+$/, '')
 
+/** Files of `name` that are on disk and not ignored, absolute. Throws if git fails. */
+function filesNamed(root: string, name: string): string[] {
+  // Only files of this name: a large repository's whole list overflows the buffer.
+  const glob = `:(top,glob)**/${name.replace(/[*?[\\]/g, '\\$&')}`
+  return git(root, ['ls-files', '-z', '-co', '--exclude-standard', '--', glob, `${glob}.*`])
+    .split('\0')
+    .filter((file) => file !== '' && stem(file) === name)
+    .map((file) => join(root, file))
+    .filter((file) => existsSync(file))
+}
+
 /**
  * Whether a test file is deleted. Compiled tests are missing until something builds
  * them, so a missing file git ignores counts only when `changes` deleted a file of
@@ -548,12 +559,8 @@ function deletedTest(root: string, changes: readonly Change[] = []): (path: stri
     }),
   )
   const left = (name: string): boolean => {
-    // Only files of this name: a large repository's whole list overflows the buffer.
-    const glob = `:(top,glob)**/${name.replace(/[*?[\\]/g, '\\$&')}`
     try {
-      return git(root, ['ls-files', '-z', '-co', '--exclude-standard', '--', glob, `${glob}.*`])
-        .split('\0')
-        .some((file) => file !== '' && stem(file) === name && existsSync(join(root, file)))
+      return filesNamed(root, name).length > 0
     } catch {
       return true // Not known to be gone.
     }
@@ -1218,10 +1225,7 @@ export function createCbd(configured: CbdConfig): Cbd {
           ...Object.keys(map.files),
           ...map.load.map((entry) => entry[0]),
         ])
-        // A compiled spec runs from build output git ignores, under the source's name.
-        const built = new Set(
-          [...loaded].filter((file) => gitIgnores(root, file)).map((file) => stem(file)),
-        )
+        const outputs = [...loaded].filter((file) => gitIgnores(root, file)).map(stem)
         const patterns = config.select?.testFiles ?? DEFAULT_TEST_FILES
         const isSpec = (path: string): boolean => {
           if (matchesAnyGlob(path, patterns) === null) return false
@@ -1232,13 +1236,20 @@ export function createCbd(configured: CbdConfig): Cbd {
             return false
           }
         }
+        // A compiled spec runs from build output git ignores, under the source's name.
+        // Fewer outputs than specs of that name leaves which one ran unknown.
+        const built = (file: string): boolean => {
+          const name = stem(file)
+          const count = outputs.filter((output) => output === name).length
+          return count > 0 && count >= filesNamed(root, name).filter(isSpec).length
+        }
         const diff = toAbsolute(changesSince({ root, since }))
         const gone = deletedTest(root, diff)
         const added = diff
           .filter((change) => (change.status === 'A' || change.status === 'R') && isSpec(change.path))
           .map((change) => change.path)
         const owed = [...(readMap(since).map.unfinished ?? []), ...added].filter(
-          (file) => !gone(file) && !loaded.has(file) && !built.has(stem(file)),
+          (file) => !gone(file) && !loaded.has(file) && !built(file),
         )
         unrun = [...new Set(owed)].sort()
         const unfinished = [

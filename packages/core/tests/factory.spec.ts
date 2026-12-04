@@ -412,6 +412,38 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a built spec does not stand in for an unrun one of the same name', () => {
+    const { repo, spec, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+      const root = realpath(repo.root)
+      const body = "test('x', () => {})\n"
+      repo.write('.gitignore', 'out/\n.cbd/\n')
+      repo.write('unit/b.spec.ts', body)
+      repo.write('int/b.spec.ts', body)
+      const next = repo.commit('twins')
+      repo.write('out/unit/b.spec.js', body)
+      repo.write('out/int/b.spec.js', body)
+      const run = (files: string[]): string[] | undefined => {
+        writeShard(
+          repo.root,
+          'run.ndjson',
+          shardText(next, files.map((file) => ({ title: 'x', file: join(root, file), touches: [] }))),
+        )
+        return cbd.build().unrun
+      }
+      // One output cannot say which of the two it was built from.
+      assert.deepEqual(run([relative(root, spec), 'out/unit/b.spec.js']), [
+        join(root, 'int/b.spec.ts'),
+        join(root, 'unit/b.spec.ts'),
+      ])
+      assert.equal(run(['out/unit/b.spec.js', 'out/int/b.spec.js']), undefined)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a test that never passed is not forgotten by a build that leaves its spec out', () => {
     const { repo, spec, commit, cleanup } = prepared()
     try {
