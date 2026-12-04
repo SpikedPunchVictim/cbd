@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadMap } from '@spikedpunch/cbd'
 import { inspectorLockPath, resolveInspectorTarget } from '@spikedpunch/cbd/adapter'
@@ -1414,6 +1415,31 @@ test.group('cbd update', () => {
     }
   })
 
+  test('does not start a suite whose spec files were all deleted, when running everything', () => {
+    const fixture = prepared()
+    try {
+      const { repo, root } = fixture
+      repo.write('gone/x.spec.ts', 'export {}\n')
+      const second = repo.commit('a second suite')
+      writeFileSync(
+        join(root, '.cbd', 'shards', 'run.ndjson'),
+        shardText(second, [
+          { title: 'adds', file: fixture.spec, touches: [[fixture.a, 'add@0', 1, 3]] },
+        ]),
+      )
+      const mapped = invoke(root, 'build')
+      assert.equal(mapped.code, EXIT.ok, mapped.err.join('\n'))
+      rmSync(join(root, 'gone'), { recursive: true })
+      repo.write('src/new.ts', 'export const added = 1\n')
+      repo.commit('delete it')
+      const done = update(fixture, [...suites, '--suite', 'gone=gone/**'])
+      assert.equal(done.code, EXIT.ok, [...done.out, ...done.err].join('\n'))
+      assert.deepEqual(ran(done.out), ['edge-unit', 'other'])
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
   test('runs an edited spec whole, so a test the edit added runs now', () => {
     const fixture = prepared()
     try {
@@ -1517,6 +1543,104 @@ test.group('cbd update', () => {
       )
     } finally {
       fixture.cleanup()
+    }
+  })
+
+  // A second `begin` replaces the session. The first update would go on in it and
+  // build from whatever commands the other had not wiped.
+  test('stops, building nothing, when another session replaces its own', () => {
+    const fixture = prepared()
+    try {
+      const { root, a, spec, runner } = fixture
+      const commit = swap(fixture)
+      const wrapper = join(root, '.cbd', 'second.mjs')
+      mkdirSync(dirname(wrapper), { recursive: true })
+      const bin = fileURLToPath(new URL('../../bin/cbd.js', import.meta.url))
+      writeFileSync(
+        wrapper,
+        `import { execFileSync } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+if (process.argv.at(-1) === 'edge:unit') {
+  execFileSync(process.execPath, [${JSON.stringify(bin)}, 'begin'], { env: { ...process.env, CBD_SELECTION: '' } })
+  mkdirSync(dirname(process.env.CBD_SHARD), { recursive: true })
+}
+await import(${JSON.stringify(pathToFileURL(join(root, runner)).href)})
+`,
+      )
+      const log = join(root, '.cbd', 'log.ndjson')
+      const done = invoke(root, 'update', ...suites, '--', node, wrapper, log, a, spec, '0', '', '', '{suite}')
+      assert.equal(done.code, EXIT.error)
+      assert.match(done.err.join('\n'), /replaced this session/)
+      assert.equal(existsSync(join(mapDir(root), commit)), false)
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  // `finish` refuses a map of uncommitted data, so say so before the suites run.
+  test('refuses a changed file outside the root that the map saw run, before running', () => {
+    const { repo, cleanup } = prepared()
+    try {
+      repo.write('app/src/a.ts', 'export function add(a, b) {\n  return a + b;\n}\n')
+      repo.write('lib/b.ts', 'export function sub(a, b) {\n  return a - b;\n}\n')
+      repo.write('app/.gitignore', '.cbd/\n')
+      repo.write('app/cbd.config.json', '{}\n')
+      const first = repo.commit('nested')
+      const root = join(repo.root, 'app')
+      const spec = join(root, 'a.spec.ts')
+      mkdirSync(join(root, '.cbd', 'shards'), { recursive: true })
+      writeFileSync(
+        join(root, '.cbd', 'shards', 'a.ndjson'),
+        shardText(first, [{ title: 'adds', file: spec, touches: [[join(repo.root, 'lib/b.ts'), 'sub@0', 1, 3]] }]),
+      )
+      const mapped = invoke(root, 'build')
+      assert.equal(mapped.code, EXIT.ok, mapped.err.join('\n'))
+      // One it never saw run is none of its business.
+      repo.write('lib/unrelated.ts', 'export const x = 1\n')
+      const other = invoke(root, 'update', '--suite', 'all=**', '--', node, '-e', '', '{suite}')
+      assert.doesNotMatch(other.err.join('\n'), /clean tree/)
+      assert.deepEqual(ran(other.out), ['all'])
+      repo.write('lib/b.ts', 'export function sub(a, b) {\n  return -(b - a);\n}\n')
+      const done = invoke(root, 'update', '--suite', 'all=**', '--', node, '-e', '', '{suite}')
+      assert.equal(done.code, EXIT.error)
+      assert.match(done.err.join('\n'), /clean tree.*lib\/b\.ts/)
+      assert.deepEqual(ran(done.out), [])
+    } finally {
+      cleanup()
+    }
+  })
+
+  // Compiled test files are not there until a command builds them. Missing is not
+  // deleted: left out of a full run, their suite's tests would drop from the map.
+  test('refuses a full run whose table leaves out compiled tests not built yet', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      repo.write('.gitignore', '.cbd/\ndist/\n')
+      repo.write('old.spec.ts', 'export {}\n')
+      const first = repo.commit('ignore dist')
+      const compiled = join(root, 'dist', 'b.spec.js')
+      repo.write('dist/b.spec.js', 'export {}\n')
+      mkdirSync(join(root, '.cbd', 'shards'), { recursive: true })
+      writeFileSync(
+        join(root, '.cbd', 'shards', 'a.ndjson'),
+        shardText(first, [
+          { title: 'adds', file: compiled, touches: [[join(root, 'src/a.ts'), 'add@0', 1, 3]] },
+          { title: 'old', file: join(root, 'old.spec.ts'), touches: [] },
+        ]),
+      )
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      rmSync(join(root, 'old.spec.ts'))
+      rmSync(join(root, 'dist'), { recursive: true })
+      repo.write('src/new.ts', 'export const added = 1\n')
+      repo.commit('unmapped')
+      const done = invoke(root, 'update', '--suite', 'other=elsewhere/**', '--', node, '-e', '', '{suite}')
+      assert.equal(done.code, EXIT.error)
+      assert.match(done.err.join('\n'), /every test has to run.*dist\/b\.spec\.js/)
+      assert.doesNotMatch(done.err.join('\n'), /old\.spec/)
+      assert.deepEqual(ran(done.out), [])
+    } finally {
+      cleanup()
     }
   })
 

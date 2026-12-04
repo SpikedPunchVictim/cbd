@@ -60,11 +60,20 @@ const nothingSelected = (session: Session): boolean =>
   session.selected.tests.length === 0 &&
   session.selected.files.length === 0
 
-function load(options: SessionOptions): { session: Session; dir: string } {
+/** `expected` is the id of a session the caller began, which another `begin` would replace. */
+function load(options: SessionOptions, expected?: string): { session: Session; dir: string } {
   const top = sessionDir(options)
   const path = join(top, 'session.json')
-  if (!existsSync(path)) throw new Error('cbd: no session; start one with "cbd begin"')
-  const session = JSON.parse(readFileSync(path, 'utf8')) as Session
+  const session = existsSync(path)
+    ? (JSON.parse(readFileSync(path, 'utf8')) as Session)
+    : undefined
+  if (expected !== undefined && session?.id !== expected) {
+    throw new Error(
+      'cbd: another "cbd begin" or "cbd update" replaced this session; run one at a time ' +
+        'in a checkout',
+    )
+  }
+  if (session === undefined) throw new Error('cbd: no session; start one with "cbd begin"')
   return { session, dir: join(top, session.id) }
 }
 
@@ -122,9 +131,15 @@ export function begin(options: SessionOptions & { select: boolean }): number {
 }
 
 export function runInSession(
-  options: SessionOptions & { cwd: string; exec: string[]; label?: string; quiet?: boolean },
+  options: SessionOptions & {
+    cwd: string
+    exec: string[]
+    label?: string
+    quiet?: boolean
+    session?: string
+  },
 ): number {
-  const { session, dir } = load(options)
+  const { session, dir } = load(options, options.session)
   checkHead(options, session)
   if (nothingSelected(session)) {
     // Never hand a runner an empty filter: it would run everything.
@@ -161,6 +176,9 @@ export function runInSession(
     stdio: options.quiet === true ? ['inherit', process.stderr, 'inherit'] : 'inherit',
   })
 
+  // Replaced while the command ran: its directory, and perhaps its shards, are gone.
+  load(options, session.id)
+
   // Adapters derive per-file and service names beside the base, sharing its stem.
   record.shards = readdirSync(dir)
     .filter((name) => name.startsWith(`${stem}.`) && name.endsWith('.ndjson'))
@@ -194,9 +212,10 @@ export function finish(
     build: boolean
     requireSelected?: boolean
     allowFailures?: boolean
+    session?: string
   },
 ): { code: number; result: FinishResult; lines: string[] } {
-  const { session, dir } = load(options)
+  const { session, dir } = load(options, options.session)
   checkHead(options, session)
   const runs = records(dir).map((entry) => entry.record)
   const deleted = deletedSince(options.root, session.base)
@@ -320,9 +339,19 @@ export function update(
   const stateDir = options.config.stateDir ?? '.cbd'
   const within = (file: string): string => relative(root, file).split(sep).join('/')
   // Refused here, not after the suites have run: `finish` builds nothing from a dirty tree.
-  const dirty = dirtyFiles(root, stateDir, options.config.mapsDir)
+  // Outside the root, a change counts when the map saw the file run.
+  const mapAt = (): ReturnType<typeof loadMap>['map'] | undefined => {
+    const base = nearestMapCommit(root, stateDir, options.config.mapsDir)
+    return base === undefined
+      ? undefined
+      : loadMap(root, base, stateDir, options.config.mapsDir).map
+  }
+  const changed = dirtyFiles(root, stateDir, options.config.mapsDir)
+  const outside = changed.some((file) => within(file).startsWith('../')) ? mapAt() : undefined
+  const ran = new Set([...(outside?.seen ?? []), ...Object.keys(outside?.files ?? {})])
+  const dirty = changed
+    .filter((file) => !within(file).startsWith('../') || ran.has(file))
     .map(within)
-    .filter((file) => !file.startsWith('../'))
   if (dirty.length > 0) {
     throw new Error(
       `cbd: update needs a clean tree: ${dirty.slice(0, 10).join(', ')}` +
@@ -341,7 +370,8 @@ export function update(
     matchesAnyGlob(within(file), suite.globs) !== null
   const claimed = (file: string): boolean => suites.some((suite) => claims(suite, file))
 
-  const gone = deletedSince(root, session.base)
+  // A selection of everything records no base; deletions are still since the map.
+  const gone = deletedSince(root, session.base ?? nearestMapCommit(root, stateDir, config.mapsDir))
   // Only asked after a deletion: a large repository's file list is megabytes.
   const tracked =
     gone.size === 0
@@ -375,14 +405,15 @@ export function update(
   } else {
     // A suite left out here would be carried to the new commit without being owed,
     // and nothing would select its tests for this change again.
-    const base = nearestMapCommit(root, stateDir, config.mapsDir)
-    const map = base === undefined ? undefined : loadMap(root, base, stateDir, config.mapsDir).map
+    const map = mapAt()
     const known = [
       ...[...(map?.tests ?? []), ...(map?.nonGreen ?? [])].map((test) => test.file),
       ...(map?.unfinished ?? []),
     ]
     const uncovered = [...new Set(known)].filter(
-      (file): file is string => file !== null && existsSync(file) && !claimed(file),
+      // Missing is not deleted: compiled tests are not there until a command builds them.
+      (file): file is string =>
+        file !== null && (existsSync(file) || !gone.has(file)) && !claimed(file),
     )
     if (uncovered.length > 0) {
       throw new Error(
@@ -396,9 +427,10 @@ export function update(
     // A failure does not stop the others: `finish` judges them all together.
     runInSession({
       ...own,
+      session: session.id,
       label: suiteLabel(suite.name),
       exec: options.exec.map((word) => word.replaceAll('{suite}', suite.name)),
     })
   }
-  return finish({ ...own, build: true })
+  return finish({ ...own, session: session.id, build: true })
 }

@@ -231,8 +231,10 @@ after another. An edited test file is run whole, whatever `testFilePolicy` says 
 Give every test file a suite. A glob is matched against a test file as the map names it, which for
 a suite run from compiled output is the output. `update` stops before running anything if:
 
-- the tree has uncommitted or untracked files;
-- the answer is "run all" and a test file the map knows is in no suite, including one that never ran;
+- the tree has uncommitted or untracked files, or a file outside the root that the map saw run has
+  changed (one that tests only read is caught when the map is built);
+- the answer is "run all" and a test file the map knows is in no suite, including one that never ran
+  and compiled output that is not built yet;
 - none of the selected tests is in a suite.
 
 If only some selected tests are in no suite, they are listed as not run and stay owed.
@@ -243,6 +245,9 @@ A suite whose spec files were all deleted is not run, so its runner does not fai
 because a command failed, the session stays: rerun that suite with `cbd run --label <name>` (the
 suite's name, with punctuation written as `-`), then `cbd finish`. When nothing is selected, nothing
 runs and the map stays at its commit.
+
+Run one update at a time in a checkout. A second `begin` or `update` replaces the session, and the
+first then stops without building a map.
 
 ### Repeating a recording
 
