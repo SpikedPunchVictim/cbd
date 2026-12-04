@@ -427,6 +427,20 @@ overrides it; `--config` selects the config file.
   a file whose evidence could not be carried is marked partial, and any change to it runs everything.
 - Every answer carries its reasons; `cbd explain` turns them into named tests and functions.
 
+### What selection assumes
+
+**A test runs the same code each time.** A map holds what the recorded run executed. A test that can
+take another path (unseeded random input, the clock, timing and retries, a warm or cold cache, test
+order) may run a function later that the recording did not, and a change to that function does not
+select it. cbd cannot tell this from one run. For tests that vary:
+
+- fix the input: seed the generator, set the clock;
+- or select them on every change, with an `alwaysSelect` entry that has no `when`.
+
+To find them, `cbd collect --no-select --repeat 3 -- <command>` records the command three times into one map, and
+`cbd build --variance` then lists the links that were not in every recording. The union lasts only
+until a later build records the test again, and a clean report does not prove a test never varies.
+
 ## Dogfooding
 
 This repository records and selects against its own suites. `cbd.config.json` at the root scopes
