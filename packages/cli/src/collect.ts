@@ -278,7 +278,7 @@ function writeLightSetting(config: CbdConfig): string | undefined {
  * asked for.
  */
 function buildAfterRun(
-  options: CollectOptions,
+  options: CollectOptions & { ranAll?: boolean },
   stateDir: string,
   shards: string[],
   plan: SelectionPlan,
@@ -297,6 +297,7 @@ function buildAfterRun(
       // make every later selection miss the rest. The map the selection read is
       // the base the skipped tests are carried from.
       ...(options.incremental || plan.titles !== undefined ? { incremental: true } : {}),
+      ...(options.ranAll === true ? { ranAll: true } : {}),
       ...(base === undefined ? {} : { base }),
     })
     out(
@@ -495,7 +496,11 @@ export function collect(options: CollectOptions): number {
     if (status !== 0 && !past && options.build && wroteShard) {
       err('cbd: no map was built from the failed run; fix the failures and collect again')
     } else if (options.build && wroteShard) {
-      const failure = buildAfterRun(past ? { ...options, incremental: true } : options, stateDir, written, plan, out, err)
+      // Past failures of an unnarrowed run, the build may still find nothing left out.
+      const failure = buildAfterRun(
+        past ? { ...options, incremental: true, ranAll: !options.incremental && plan.titles === undefined } : options,
+        stateDir, written, plan, out, err,
+      )
       if (failure !== null) return failure
     }
 

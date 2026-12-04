@@ -61,6 +61,11 @@ command crashed, was killed, or exited non-zero with every recorded test passing
 earlier map to fill in what the failed run left out. A spec file that fails to load leaves a Jest,
 Vitest, japa or `node:test` recording incomplete, so the build refuses it with or without the flag.
 
+Files left partial by an earlier update stay so while the builds are incremental. One exception: a
+run that was given no selection, in which every test the map knows reported (passed or failed), every
+declared test that was not skipped ran, and every spec still marked partial ran, builds from its
+shards alone. A test that keeps failing therefore does not keep `all` in force for ever.
+
 A plain `cbd build` whose shards leave out a spec the nearest map knows, or a test a spec declared
 and did not skip, is incremental too, so an unfinished run forgets nothing. `node:test` declares no
 tests, so pass `--incremental` when building from a selected run there. `cbd build --full` builds from the shards alone.

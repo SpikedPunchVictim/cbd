@@ -70,7 +70,8 @@ until a tag is pushed and the publish workflow runs.
 
 - `collect --allow-failures` and `finish --allow-failures` update an existing map although tests
   failed, when every failed command recorded a failed test. The failed tests stay owed and the exit
-  status stays non-zero.
+  status stays non-zero. Past failures, a run of everything that left out nothing the map knows
+  builds from its shards alone, so partial files do not wait for the failing tests to pass.
 
 - Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
   read as deleted.

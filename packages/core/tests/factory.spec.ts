@@ -846,6 +846,60 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a run of all that leaves out nothing known clears partial, though tests failed', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const other = join(dirname(spec), 'b.spec.ts')
+      repo.write(relative(realpath(repo.root), other), "test('x', () => {})\n")
+      const first = repo.commit('b')
+      assert.notEqual(first, commit)
+      let head = first
+      const cbd = createCbd({ root: repo.root })
+      const touches = [ref(a, 'add@0', 1, 3)]
+      /** `ran` is spec to titles; `declared` adds to what each spec says it has. */
+      const record = (
+        ran: Record<string, string[]>,
+        options: { ranAll?: boolean },
+        declared: Record<string, string[]> = {},
+      ): string[] => {
+        const tests = Object.entries(ran).flatMap(([file, titles]) =>
+          titles.map((title) => ({ title, file, touches })),
+        )
+        const lines = shardText(head, tests).replaceAll('"status":"passed"', '"status":"failed"').trimEnd().split('\n')
+        lines.splice(1, 0, ...Object.entries(ran).map(([file, titles]) =>
+          JSON.stringify({ type: 'declared', file, titles: [...titles, ...(declared[file] ?? [])] }),
+        ))
+        writeShard(repo.root, 'run.ndjson', `${lines.join('\n')}\n`)
+        cbd.build({ incremental: true, ...options })
+        return loadMap(repo.root, head).map.partial ?? []
+      }
+      writeShard(repo.root, 'run.ndjson', shardText(head, [
+        { title: 'adds', file: spec, touches },
+        { title: 'x', file: other, touches },
+      ]))
+      cbd.build()
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      head = repo.commit('swap')
+      // `x` is gone from a spec nobody edited, so what it ran stays in doubt.
+      assert.notDeepEqual(record({ [spec]: ['adds'], [other]: [] }, {}), [])
+
+      const both = { [spec]: ['adds'], [other]: [] as string[] }
+      // Not told that everything ran.
+      assert.notDeepEqual(record(both, {}), [])
+      // A spec still in doubt did not run.
+      assert.notDeepEqual(record({ [spec]: ['adds'] }, { ranAll: true }), [])
+      // A declared test did not run.
+      assert.notDeepEqual(record(both, { ranAll: true }, { [spec]: ['new'] }), [])
+      // A test the map knows did not run: 'new' is owed by now.
+      assert.notDeepEqual(record(both, { ranAll: true }), [])
+
+      assert.deepEqual(record({ [spec]: ['adds', 'new'], [other]: [] }, { ranAll: true }), [])
+      assert.deepEqual(loadMap(repo.root, head).map.nonGreen!.map((test) => test.title), ['adds', 'new'])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('an incremental build treats a rename as a change to both paths', () => {
     const { repo, commit, cleanup } = prepared()
     try {
