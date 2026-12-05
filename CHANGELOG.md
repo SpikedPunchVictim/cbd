@@ -10,6 +10,10 @@ until a tag is pushed and the publish workflow runs.
   full run and use `cbd build --full`. Upgrade every `@spikedpunch/cbd*` package together, so that
   the recording is new too.
 
+- **Jest: a test file under another environment was skipped.** A file that ran under jsdom, a custom
+  environment or an `@jest-environment` comment wrote nothing, so the map did not hold its tests, but
+  a narrowed run still filtered them out: a **miss**. A recording through `withCbd` now fails and
+  names such files; run them separately, without cbd. If your project has any, record again.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `cbd run` stops when another `begin` or `update` replaced its session while the command ran.

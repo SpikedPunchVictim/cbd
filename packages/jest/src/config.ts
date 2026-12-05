@@ -119,18 +119,22 @@ export function selectionPattern(
  * module.exports = withCbd({testEnvironment: '@spikedpunch/cbd-jest/environment', ...});
  * ```
  *
- * Without `CBD_SELECTION` the config is returned unchanged.
+ * A recording or narrowed run also gets cbd's reporter; otherwise the config is
+ * returned unchanged.
  */
 export function withCbd<T extends Record<string, unknown>>(
   config: T,
 ): T & { testNamePattern?: string; reporters?: unknown[] } {
   const pattern = selectionPattern(process.env.CBD_SELECTION, config)
-  if (pattern === undefined) return config
-  // The reporter fails a selection that ran nothing; the project's own reporters stay.
+  // Only the variable itself: a runner that a test starts holds it and records nothing.
+  const shard = process.env.CBD_SHARD || undefined
+  if (pattern === undefined && shard === undefined) return config
+  // The project's own reporters stay.
   const reporters = Array.isArray(config.reporters) ? config.reporters : ['default']
+  const options = { guard: pattern !== undefined, ...(shard === undefined ? {} : { shard }) }
   return {
     ...config,
-    testNamePattern: pattern,
-    reporters: [...reporters, require.resolve('./reporter.cjs')],
+    ...(pattern === undefined ? {} : { testNamePattern: pattern }),
+    reporters: [...reporters, [require.resolve('./reporter.cjs'), options]],
   }
 }

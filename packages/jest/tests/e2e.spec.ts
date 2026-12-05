@@ -242,3 +242,35 @@ test('a file the selection names whole runs every test in it', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a recording fails when a test file runs under another environment', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-foreign-'))
+  // Inside the fixture so Jest finds it; removed below.
+  const foreign = join(packageRoot, 'fixture', 'tests', 'foreign.test.js')
+  const skipped = join(packageRoot, 'fixture', 'tests', 'skipped.test.js')
+  try {
+    writeFileSync(skipped, "test.skip('never', () => {})\n")
+    writeFileSync(foreign, "/**\n * @jest-environment node\n */\ntest('elsewhere', () => {})\n")
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'jest-e2e' }
+    delete env.CBD_SELECTION
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    const result = spawnSync(
+      process.execPath,
+      [jest, '--config', config, '--maxWorkers=2', 'foreign', 'skipped', 'b.test'],
+      { cwd: packageRoot, env, encoding: 'utf8' },
+    )
+    assert.notEqual(result.status, 0, result.stderr)
+    assert.match(result.stderr, /not recorded[\s\S]*foreign\.test\.js/)
+    // A file under cbd's environment is not named, even with every test skipped.
+    assert.doesNotMatch(result.stderr, /^  .*(b|skipped)\.test\.js$/m)
+    // The marker left for the file is a shard a build refuses.
+    const marker = shardsIn(dir).find((path) => path.includes('foreign.test.js'))
+    assert.ok(marker, `no marker shard in ${shardsIn(dir).join(', ')}`)
+    assert.throws(() => recordsIn(marker), /no end record/)
+  } finally {
+    rmSync(foreign, { force: true })
+    rmSync(skipped, { force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

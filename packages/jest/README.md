@@ -59,10 +59,12 @@ a selected row is the failure CBD does not accept. Titles are escaped and joined
 
 ## Notes
 
-- **Only test files that run under this environment are recorded.** A file under jsdom, another
-  environment or an `@jest-environment` comment is not in the map, yet a selection's name pattern
-  still applies to it, so its tests can be skipped. Run such files separately and unnarrowed.
-- `withCbd` also adds a reporter that fails a selected run in which no test ran.
+- **Only test files that run under this environment are recorded**, so a recording fails when a file
+  ran under jsdom, another environment or an `@jest-environment` comment, and names it. Run such
+  files separately, without cbd. The check comes with `withCbd`, so always wrap the config. It does
+  not see a file that two `projects` run, one of them under this environment.
+- A run that is narrowed without recording does not make that check.
+- `withCbd` also fails a selected run in which no test ran.
 - A spec file that fails to load, or a failing run under `--bail`, leaves its shard incomplete and
   `cbd build` refuses it. `test.concurrent` is refused while recording.
 - Test identity is the suite path plus the test name; same-named tests in different `describe` blocks

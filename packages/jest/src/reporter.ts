@@ -1,35 +1,87 @@
 /**
- * A Jest reporter that fails a run whose selection ran nothing.
+ * The Jest reporter `withCbd` adds.
  *
- * Jest reports the tests `testNamePattern` filtered out as pending and exits 0, so a
- * selection that matches no test — titles the suite no longer has — would pass having
- * run nothing, which reads as "these tests passed". `withCbd` adds this reporter only
- * when a selection is set.
+ * While recording, it fails the run when a test file wrote no shard: the file ran
+ * under another environment (jsdom, a docblock), so the map would not hold its tests,
+ * yet a later selection's name pattern would still filter them.
  *
- * Standalone, with no imports: it is bundled to CommonJS for Jest to `require`.
+ * While narrowing, it fails a run whose selection ran nothing. Jest reports the tests
+ * `testNamePattern` filtered out as pending and exits 0, so a selection that matches no
+ * test would pass having run nothing, which reads as "these tests passed".
  */
+import { existsSync, statSync } from 'node:fs'
+import { realpath, writeCutOffShard } from '@spikedpunch/cbd/adapter'
+import { shardPathFor } from './identity.js'
+
 interface RunResults {
   numPassedTests: number
   numFailedTests: number
+  startTime: number
+  testResults: Array<{ testFilePath: string }>
 }
 
-class SelectionRanSomething {
+export interface ReporterOptions {
+  /** The selection narrowed the run, so something must have run. */
+  guard?: boolean
+  /** `CBD_SHARD` as the run was given it. */
+  shard?: string
+}
+
+/** File times can trail the clock the run's start was read from. */
+const CLOCK_SLACK_MS = 2000
+
+class CbdReporter {
   #ran = true
+  #unrecorded: string[] = []
+  #options: ReporterOptions
+
+  constructor(_globalConfig?: unknown, options: ReporterOptions = {}) {
+    this.#options = options
+  }
 
   static readonly MESSAGE =
     'cbd: the selection named tests, but no test ran, so the run proves nothing. ' +
     'Failing the run rather than reporting a pass with nothing run.'
 
   onRunComplete(_contexts: unknown, results: RunResults): void {
-    this.#ran = results.numPassedTests + results.numFailedTests > 0
+    const { guard, shard } = this.#options
+    this.#ran = !guard || results.numPassedTests + results.numFailedTests > 0
     // Jest fails on `getLastError` without printing what it returned.
-    if (!this.#ran) process.stderr.write(`${SelectionRanSomething.MESSAGE}\n`)
+    if (!this.#ran) process.stderr.write(`${CbdReporter.MESSAGE}\n`)
+    this.#unrecorded = shard === undefined ? [] : unrecorded(shard, results)
+    if (this.#unrecorded.length > 0) process.stderr.write(`${this.#notRecorded()}\n`)
+  }
+
+  #notRecorded(): string {
+    return (
+      'cbd: these test files were not recorded, because they did not run under ' +
+      '"@spikedpunch/cbd-jest/environment". The map would not hold their tests and a narrowed ' +
+      'run could skip them, so the recording fails. Run them separately, without cbd:\n' +
+      this.#unrecorded.map((file) => `  ${file}`).join('\n')
+    )
   }
 
   getLastError(): Error | undefined {
+    if (this.#unrecorded.length > 0) return new Error(this.#notRecorded())
     if (this.#ran) return undefined
-    return new Error(SelectionRanSomething.MESSAGE)
+    return new Error(CbdReporter.MESSAGE)
   }
 }
 
-export default SelectionRanSomething
+/**
+ * The run's test files that left no shard. Each gets one with no end record, so
+ * `cbd build` refuses the run even when asked to build past failures.
+ */
+function unrecorded(base: string, results: RunResults): string[] {
+  const missing: string[] = []
+  for (const { testFilePath } of results.testResults) {
+    const file = realpath(testFilePath)
+    const path = shardPathFor(base, file)
+    if (existsSync(path) && statSync(path).mtimeMs >= results.startTime - CLOCK_SLACK_MS) continue
+    writeCutOffShard(path, process.env.CBD_COMMIT || 'unknown', [], { incomplete: true })
+    missing.push(file)
+  }
+  return missing
+}
+
+export default CbdReporter

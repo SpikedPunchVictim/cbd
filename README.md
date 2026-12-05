@@ -208,12 +208,12 @@ pnpm exec cbd collect -- pnpm jest
 pnpm exec cbd select
 ```
 
-Jest 29–30. The environment records, and `withCbd` narrows the run. Without `withCbd` the run still
-records but is not narrowed.
+Jest 29–30. The environment records, and `withCbd` narrows the run and checks the recording. Always
+wrap the config.
 
-**Only test files that run under cbd's environment are recorded.** A file under another environment
-(jsdom, a custom one, or an `@jest-environment` comment) is not in the map, and a narrowed run can
-skip its tests. Keep such files in a separate run that cbd does not narrow.
+**Only test files that run under cbd's environment are recorded.** A recording fails when a file ran
+under another one (jsdom, a custom one, or an `@jest-environment` comment). Run such files
+separately, without cbd.
 [Adapter README](packages/jest/README.md).
 
 ### mocha
@@ -447,7 +447,7 @@ overrides it; `--config` selects the config file.
 - Only what the adapter records is seen. A separately started service is recorded by japa alone: with
   another adapter, a file only the service runs is unknown and runs everything, but a file the test
   process also runs selects only the tests that ran it there. Cover service code with `alwaysAll` or
-  `alwaysSelect`. Jest test files under another environment are not recorded at all.
+  `alwaysSelect`.
 - A change to `cbd.config.json` runs all tests: the map was built under the old include, policies and
   `alwaysSelect` list.
 - A file a test **read or listed** is selected when it changes, even if the test executed no code in
