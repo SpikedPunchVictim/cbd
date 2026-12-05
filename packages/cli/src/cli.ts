@@ -77,17 +77,18 @@ const HELP = `cbd — run the tests that reach the code you changed
 Usage:
   cbd --version
   cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>] [--variance]
-  cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code> ...]] [--commit <sha>]
+  cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code> ...] | --no-strict] [--commit <sha>]
               [--patch <file.diff> | --change <path>:<start>[-<end>]]
               [--emit-selection <path>]
               [--emit-selection-dir <dir> --suite <name>=<glob,...> ...]
               [--order impact] [--split <index>/<total> [--split-key <key>]] [--format text|json|summary]
+  cbd select  --commit <sha> --against <sha> [--since <ref>] [--format json]
   cbd explain <file>[:<line>] [--root <dir>] [--format json]
-  cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
-  cbd reaches --batch <rows.json> [--format json]
+  cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--commit <sha>] [--format json]
+  cbd reaches --batch <rows.json> [--commit <sha>] [--format json]
   cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
   cbd flaky   [--root <dir>] [--format json]
-  cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
+  cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental [--base <sha>]]
               [--target <host:port|ws://url> [--allow-remote]] [--require-service]
               [--require-selected] [--allow-failures] [--repeat <n>]
               -- <test command>
@@ -103,6 +104,16 @@ Usage:
 
 select exits 0 when it selected a subset and 3 when the answer is "run all",
 so a script can branch without parsing output. Failures exit 1; bad arguments 2.
+It compares the map with the working tree (--no-worktree: with HEAD; --since: from
+that ref). --strict answers "run all" on a warning, such as a dirty or old map;
+--allow names a warning code to accept. --emit-selection writes the file the
+adapters read; --emit-selection-dir writes one per --suite. --split gives job
+<index> of <total> its share, and --split-key fails a job that divided differently.
+
+build merges this commit's shards into its map. A run that looks incomplete carries
+the nearest earlier map forward, as --incremental always does (--base picks which);
+--full builds from the shards alone. --partial accepts the shard of an interrupted
+run. --variance lists the functions a test reached in only some of its recordings.
 --patch and --change ask what a prospective edit would select without applying it:
 the patch is parsed by the same diff reader --since uses, and the changed lines are
 old-side, as a map always is. Patch and --change paths are read relative to --root, the same
@@ -119,7 +130,9 @@ CBD's environment: the adapter attaches over CDP instead of reading a socket
 directory. The target is loopback unless --allow-remote says otherwise; the
 collector lock is checked before anything runs.
 --require-service (config "requireService") fails the run and builds nothing when
-no service shard was written: the service never attached.
+no service shard was written: the service never attached. --repeat records the
+command that many times and builds one map from all of them. --require-selected
+(collect, finish and update) exits 1 when a selected test did not run.
 
 begin, run and finish are collect in three steps, for a suite that is several
 commands. begin selects and remembers HEAD; each run records one command under
@@ -140,7 +153,8 @@ failed with every recorded test passing still blocks the build.
 
 verify runs the whole suite and lists the failing tests the selection would have
 skipped; it exits 1 if there is one. With --shadow it exits with the command's own
-status instead, so it can stand in for the test step while you measure. select --commit <a> --against <b> shows what
+status instead, so it can stand in for the test step while you measure.
+select --commit <a> --against <b> shows what
 each of two maps chooses for the changes since <a> (or --since).
 
 doctor lists what stands between the map and a narrow answer one can trust.
@@ -152,7 +166,9 @@ for Jest, Vitest and node:test) are kept or removed together.
 
 reaches answers the question explain asks backwards: does this one test reach this
 file or line? A bare title that names more than one test is refused; --file picks
-one. explain names the tests per function, stats summarises the map.
+one. explain names the tests per function, stats summarises the map, and
+stats --selections counts why selections ran everything. flaky lists tests whose
+outcome changed between maps although nothing they touched did.
 
 The root is the nearest directory upward with a cbd.config.json, else the git
 top level, else the working directory; --root overrides it. The config is

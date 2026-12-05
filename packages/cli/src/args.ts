@@ -189,7 +189,7 @@ const BOOLEAN_FLAGS = new Set([
 /** Global flags every command accepts; the rest are per command. */
 const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 
-const ALLOWED: Record<Command, readonly string[]> = {
+export const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
   build: ['commit', 'partial', 'incremental', 'full', 'base', 'variance'],
   select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against', 'split', 'split-key'],

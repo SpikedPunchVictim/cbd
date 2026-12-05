@@ -30,7 +30,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
 import { MAP_VERSION, saveMap, type CoverageMap } from '@spikedpunch/cbd'
-import { defaultRoot, parseArgs } from '../src/args.js'
+import { ALLOWED, defaultRoot, parseArgs } from '../src/args.js'
 import { gc } from '../src/gc.js'
 import { EXIT } from '../src/cli.js'
 import { tempRepo } from './support/git.js'
@@ -1535,6 +1535,26 @@ test.group('the command line itself', () => {
     } finally {
       repo.cleanup()
     }
+  })
+
+  test('--help lists every flag each command accepts on its usage lines', () => {
+    const lines = invoke(process.cwd(), '--help').out.join('\n').split('\n')
+    const missing: string[] = []
+    for (const [command, flags] of Object.entries(ALLOWED)) {
+      if (command === 'version' || command === 'help') continue
+      // A usage entry is its `cbd <command>` line and the deeper-indented ones after it.
+      let inside = false
+      let usage = ''
+      for (const line of lines) {
+        if (/^ {2}cbd /.test(line)) inside = line.split(/ +/)[2] === command
+        else if (!line.startsWith('   ')) inside = false
+        if (inside) usage += `${line}\n`
+      }
+      for (const flag of flags) {
+        if (!new RegExp(`--(no-)?${flag}(?![\\w-])`).test(usage)) missing.push(`${command} --${flag}`)
+      }
+    }
+    assert.deepEqual(missing, [])
   })
 
   test('mistakes are usage errors with an explanation, not a stack trace', () => {
