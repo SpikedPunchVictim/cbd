@@ -66,6 +66,9 @@ reporter in the command, such a run fails instead.
 
 ## Notes
 
+- `node:test` does not say which tests a file declares, so a plain `cbd build` cannot tell that a
+  selected run was partial. When you build from one yourself, pass `cbd build --incremental`.
+  (`cbd collect`, `finish` and `update` do.)
 - Statically skipped tests reach no hook and open no window.
 - A test registered `{ todo: true }` reaches the hooks without a marker; it is recorded as passed with a
   hooks-only window, which can only over-select.

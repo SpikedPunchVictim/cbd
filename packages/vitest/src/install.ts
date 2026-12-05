@@ -84,7 +84,7 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
     scope.__cbdVitestNoService = true
     process.stderr.write(
       'cbd: the Vitest adapter records the test process only; a separately started service is ' +
-        'not collected, so a change to its code will run the whole suite.\n',
+        'not collected. Cover its code with alwaysAll or alwaysSelect.\n',
     )
   }
 

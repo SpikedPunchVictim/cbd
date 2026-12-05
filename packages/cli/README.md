@@ -12,19 +12,26 @@ pnpm add -D @spikedpunch/cbd-cli @spikedpunch/cbd
 
 ```sh
 cbd --version
-cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>] [--format json]
-cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--split <i>/<n> [--split-key <key>]] [--commit <sha>]
-cbd explain <file>[:<line>] [--root <dir>] [--format json]
+cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--variance]
+cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code>]] [--commit <sha>]
+            [--patch <file.diff> | --change <path>:<start>[-<end>]]
+            [--emit-selection <path>] [--emit-selection-dir <dir> --suite <name>=<glob,...> ...]
+            [--order impact] [--split <i>/<n> [--split-key <key>]] [--format text|json|summary]
+cbd explain <file>[:<line>] [--format json]
 cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
-cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
-cbd collect [--no-select] [--no-build] [--shard <path>] -- <test command>
-cbd begin   [--no-select] [--root <dir>] [--format json]
+cbd stats   [--selections] [--commit <sha>] [--format json]
+cbd flaky   [--format json]
+cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental [--base <sha>]]
+            [--target <host:port|ws://url> [--allow-remote]] [--require-service]
+            [--require-selected] [--allow-failures] [--repeat <n>] -- <test command>
+cbd begin   [--no-select] [--format json]
 cbd run     [--label <name>] -- <test command>
-cbd finish  [--no-build] [--root <dir>] [--format json]
-cbd update  --suite <name>=<glob,...> ... -- <command with {suite}>
+cbd finish  [--no-build] [--require-selected] [--allow-failures] [--format json]
+cbd update  --suite <name>=<glob,...> ... [--require-selected] [--allow-failures]
+            -- <command with {suite}>
 cbd verify  [--shadow] [--since <ref>] [--format json] -- <full test command>
 cbd doctor  [--commit <sha>] [--format json]
-cbd gc      [--keep <n>] [--root <dir>] [--format json]
+cbd gc      [--keep <n>] [--format json]
 ```
 
 The root is, within the git top level, the nearest directory upward containing a `cbd.config.json`,
@@ -209,7 +216,7 @@ tests are carried over, not dropped (`cbd build --full` starts clean). There is 
 
 A test file added or moved since the earlier map, that no command loaded, is listed as `never run`.
 The map keeps it: every later selection with a change to answer runs it whole until it has run, and
-`--require-selected` fails `finish` for it. It is recognised by `select.testFiles` and by defining
+`--require-selected` fails `finish` for it. It is recognised by `testFiles` and by defining
 tests, so narrow `testFiles` if other files are listed. Build output that git ignores counts for the
 spec of the same name. Where several specs share a name and fewer outputs of it ran, cbd cannot tell
 which they came from and lists each one it did not see loaded.
@@ -255,7 +262,7 @@ first then stops without building a map.
 
 `cbd collect --repeat <n> -- <command>` runs the command `n` times and builds one map from every
 run, for suites whose tests do not reach the same code each time. It stops at the first failing run
-and answers its status; nothing is built then.
+and answers its status; nothing is built then, unless `--allow-failures` can build.
 
 `cbd build --variance` says how unstable those recordings were: per test file, how many functions a
 test reached in only some of its recordings (`--format json` names each one). It compares only tests
@@ -297,8 +304,13 @@ full recording does. The last two are empty when either side answers `all`, so r
 Lists what stands between the map and a narrow answer you can trust, one finding per line (`--format
 json`: `{ map, findings: [{ code, message, paths? }] }`). Codes: the selection warning codes that
 apply with no change at all (`dirty-map`, `old-map`, `chain-expired`), `unhealthy`, `partial-chain`,
-`partial-paths`, `unfinished-files`, `owed-tests`, `unseen-code` and `no-service-shard`. It always
+`partial-paths`, `unfinished-files`, `stale-policy`, `owed-tests`, `unseen-code` and `no-service-shard`. It always
 exits `0` when it has a map to read.
+
+### `cbd flaky`
+
+Compares the maps the repository keeps and lists each test whose outcome changed between two of them
+although nothing it touched, nor its test file, changed in between. It reports only.
 
 ### `cbd gc`
 
@@ -326,8 +338,8 @@ pnpm exec cbd select --since origin/main
 **CI**
 
 ```sh
-pnpm exec cbd collect -- pnpm test   # refresh the map for this commit
-pnpm exec cbd select --format json   # branch on exit code / parse the subset
+pnpm exec cbd select --since origin/main --format json   # optional: ask first, branch on exit code
+pnpm exec cbd collect -- pnpm test                       # selects, runs the subset, updates the map
 ```
 
 **Inspect**

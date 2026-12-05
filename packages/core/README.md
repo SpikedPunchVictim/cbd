@@ -24,9 +24,10 @@ You also need an adapter for your test runner and, normally, the CLI. See the
 ## Library use
 
 ```ts
-import { createCbd } from '@spikedpunch/cbd'
+import { createCbd, loadConfig } from '@spikedpunch/cbd'
 
-const cbd = createCbd({ root: process.cwd() })
+const root = process.cwd()
+const cbd = createCbd(loadConfig(root)?.config ?? { root })
 
 // A map must exist first: `cbd collect` records one, or build one from shards.
 const { selection, selected, map } = cbd.select({ since: 'origin/main' })
@@ -35,6 +36,8 @@ if (selection.mode === 'all') {
   console.error('run everything:', selection.reasons)
 } else {
   for (const test of selected) console.log(test.title)
+  // Also run every test in each of these.
+  console.log(selection.files ?? [])
 }
 ```
 
@@ -42,14 +45,16 @@ if (selection.mode === 'all') {
 
 - `selection.mode` — `subset` or `all`;
 - `selection.tests` — indices into the map;
-- `selected` — the resolved `{ title, file }` entries;
+- `selected` — the resolved `{ title, file }` entries, including tests owed from earlier failures, which `selection.tests` leaves out;
+- `selection.files` — test files that must run whole, whether or not any test in them is in `selected`;
 - `selection.reasons`, `unmapped`, `untested`, `warnings` — why, in data; `notes` says why an answer is wider than it could be (sound, not doubtful);
 - `selection.warningDetails` (`{ code, message, path? }`) and `selection.paths` (one disposition per changed path);
 - `map` — the commit, age, path and shard list the answer came from.
 
-Options: `since` (default: the map's commit), `worktree` (default `true`), `strict`, `allow` (warning codes `strict` accepts), `commit`.
+Options: `since` (default: the map's commit), `worktree` (default `true`), `strict`, `allow` (warning codes `strict` accepts), `commit`, `changes`, `split`, `order`.
 Selection rules (`include`, `alwaysAll`, `alwaysSelect`, `unknownPolicy`, `betweenPolicy`, `maxAgeCommits`, …) live in
-`select`'s config and are usually loaded from `cbd.config.json` with `loadConfig`.
+`select`'s config and come from the config given to `createCbd`; `loadConfig` reads
+`cbd.config.json`, and `createCbd` does not do that itself.
 
 ### Verbs
 
@@ -59,12 +64,13 @@ Selection rules (`include`, `alwaysAll`, `alwaysSelect`, `unknownPolicy`, `betwe
 | `select(options?)` | Which tests the change reaches: `subset` or `all` with reasons. |
 | `explain(target)` | For a file or line: its functions and the tests that reach them. |
 | `reaches(test, target)` | The inverse: does one test reach this file or line? |
+| `reachesRows(rows)` | The tests that reach any line of each row, for a batch query. |
 | `stats(options?)` | Map size, untested files, tests per file/function, widest files. |
 | `verify(selection, changes, outcomes)` | Pure check of a selection against supplied outcomes. |
 | `doctor(options?)` | What stands between the map and a narrow answer: coded findings. |
 
 ```ts
-const build = cbd.build({ commit: 'HEAD' })
+const build = cbd.build() // HEAD; `commit` takes a full sha
 const stats = cbd.stats()
 const answer = cbd.explain('src/router.ts:42')
 const inverse = cbd.reaches('handles a refund', 'src/payments.ts', { file: 'tests/refund.spec.ts' })
@@ -104,7 +110,7 @@ import {
   parseShard,
   resolveShard,
   scanFromEnv,
-  readSelection,
+  readSelectionPlan, // titles and whole files; `readSelection` refuses whole files
 } from '@spikedpunch/cbd/adapter'
 ```
 
@@ -122,12 +128,14 @@ The core refuses to guess:
   it until a recording shows it passing or its file is gone;
 - a test cut off by a failing hook is recorded as failed (`Recorder.testCutOff`), so it is not left
   out of the map;
-- `@between` and `@teardown` activity is unattributable and runs everything unless configured
-  otherwise;
+- `@between` activity is unattributable and runs everything unless `betweenPolicy` is `ignore`;
+  load and teardown code selects the tests that loaded the file;
 - coverage lost with a dead service process makes the map run everything. A process stopped by
   `SIGKILL`, or by `SIGTERM` without a handler, writes nothing at exit; give an instrumented service
   `process.once('SIGTERM', () => process.exit())` if the suite stops it that way;
 - stale or dirty maps warn, and escalate under `strict`.
+
+Maps built before 1.0.0 are not read.
 
 ## Documentation
 

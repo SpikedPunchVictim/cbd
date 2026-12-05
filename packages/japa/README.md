@@ -114,6 +114,10 @@ You can also pass titles explicitly:
 configure({ plugins: [cbd({ only: ['adds two numbers'] })] })
 ```
 
+A `--tests` filter of your own is intersected with the selection, and the run is refused if they
+share nothing. Test files the selection names as whole run whole. With `CBD_INSPECT` (set by
+`cbd collect --target`) the plugin records a service by attaching to it.
+
 An explicit `only` wins over the environment. Recording and selection are independent: selection can
 run without recording, and recording without selection.
 

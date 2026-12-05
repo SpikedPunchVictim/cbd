@@ -6,13 +6,13 @@ Publishing runs in GitHub Actions; nothing is published from a developer machine
 | --- | --- |
 | `@spikedpunch/cbd` | core, plus `cbd.config.schema.json` |
 | `@spikedpunch/cbd-cli` | the `cbd` binary and `dist/src` |
-| `@spikedpunch/cbd-japa` | adapter |
-| `@spikedpunch/cbd-mocha` | adapter |
-| `@spikedpunch/cbd-vitest` | adapter and `./setup` |
-| `@spikedpunch/cbd-jest` | adapter, `./environment` and `./config` (CJS) |
-| `@spikedpunch/cbd-node-test` | adapter and `./register` |
+| `@spikedpunch/cbd-japa` | adapter and `./register` |
+| `@spikedpunch/cbd-mocha` | adapter and `./auto` |
+| `@spikedpunch/cbd-vitest` | adapter, `./setup` and `./reporter` |
+| `@spikedpunch/cbd-jest` | adapter, `./environment`, `./config` and `./reporter` (CJS) |
+| `@spikedpunch/cbd-node-test` | adapter, `./register` and `./reporter` |
 
-`@spikedpunch/cbd-fixture` and `@spikedpunch/cbd-probe` stay private.
+`@spikedpunch/cbd-fixture`, `@spikedpunch/cbd-probe` and `@spikedpunch/cbd-mutate` stay private.
 
 ## One-time setup
 
@@ -40,8 +40,8 @@ for a public package from a public repository. No `--provenance` flag and no
 Every package shares one version:
 
 ```sh
-git tag v0.0.4
-git push origin v0.0.4
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 The tag is the release. The workflow:
@@ -63,6 +63,8 @@ To publish without a tag, run **Actions → Publish to npm → Run workflow** wi
 version, dist-tag and whether to dry-run.
 
 ## Checks before tagging
+
+- `CHANGELOG.md` has the release date in place of `unreleased`.
 
 - `pnpm -r test` is green locally (CI runs it again).
 - `pnpm -r build && pnpm miss-check` reports `misses: 0`. It mutates the fixture one line at a time

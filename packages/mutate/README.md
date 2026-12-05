@@ -10,9 +10,7 @@ mutation script, a custom harness, or any other runner — no Stryker dependency
 
 ## Install
 
-```sh
-pnpm add -D @spikedpunch/cbd-mutate @spikedpunch/cbd
-```
+Not published to npm; use it from a clone of this repository.
 
 You need a CBD map for the base commit. Record a green, full run first:
 
@@ -38,6 +36,9 @@ cbd-mutate select --file src/payments.ts --line 42 --end-line 44 --format json
   ]
 }
 ```
+
+`--line` counts in the map commit's source, which `cbd-mutate` does not check. It does not read
+`cbd.config.json`, and does not add tests owed from earlier failures or never run.
 
 Options: `--root`, `--state-dir` (default `.cbd`), `--commit` (default the nearest map to `HEAD`),
 `--between-policy all|ignore`, `--unknown-policy all|ignore`, `--format text|json`.

@@ -92,8 +92,12 @@ It does two things:
   `maxUpdates`. `cbd build --full` drops them.
 - Disable Vitest's own `@vitest/coverage-v8` during a collection: two coverage sessions on one isolate
   interfere.
-- A separately started service is **not collected yet** by this adapter. If `CBD_SOCKET_DIR` is set it
-  warns; a change to the service's code therefore escalates to a full run, which is the safe answer.
+- A failing run under `--bail` leaves the shard incomplete and `cbd build` refuses it. Concurrent
+  tests are refused while recording.
+- A separately started service is **not collected** by this adapter; with `CBD_SOCKET_DIR` set it
+  warns. A file only the service runs is unknown to the map and runs everything, but a file the tests
+  also run selects only the tests that ran it in the test process. Cover service code with
+  `alwaysAll` or `alwaysSelect`.
 
 See [CBD.md](https://github.com/SpikedPunchVictim/cbd/blob/main/CBD.md) for the model and the
 [root README](https://github.com/SpikedPunchVictim/cbd#readme) for the CLI and config.
