@@ -34,7 +34,7 @@ import { ALLOWED, defaultRoot, parseArgs } from '../src/args.js'
 import { gc } from '../src/gc.js'
 import { EXIT } from '../src/cli.js'
 import { tempRepo } from './support/git.js'
-import { invoke, prepared, shardText } from './support/repo.js'
+import { invoke, prepared, ref, shardText } from './support/repo.js'
 
 test.group('cbd --version', () => {
   test('prints the CLI and core versions, in text and JSON', () => {
@@ -497,6 +497,64 @@ test.group('cbd select', () => {
       rmSync(dir, { recursive: true, force: true })
       cleanup()
     }
+  })
+
+  // A spec an incremental build never saw run is in `selection.files` with no test to name.
+  const withNeverRunSpec = (run: (root: string, dir: string, added: string) => void): void => {
+    const { repo, root, a, spec, cleanup } = prepared()
+    const dir = mkdtempSync(join(tmpdir(), 'cbd-never-'))
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('tests/new.spec.ts', "import { add } from '../src/a.js'\ntest('later', () => add(1, 2))\n")
+      const head = repo.commit('add a spec')
+      const touches = [ref(a, 'add@0', 1, 3)]
+      writeFileSync(
+        join(root, '.cbd', 'shards', 'run.ndjson'),
+        shardText(head, [
+          { title: 'adds', file: spec, touches },
+          { title: 'reads', file: spec, touches },
+        ]),
+      )
+      assert.equal(invoke(root, 'build', '--incremental').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      run(root, dir, join(root, 'tests/new.spec.ts'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      cleanup()
+    }
+  }
+  const emitted = (path: string): { files?: string[]; selected?: unknown[]; tests?: unknown[] } =>
+    existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { files?: string[] }) : {}
+
+  test('--split gives a spec with no known test to a share that has a selection file', () => {
+    withNeverRunSpec((root, dir, added) => {
+      const files = [1, 2].flatMap((index) => {
+        const path = join(dir, `${index}.json`)
+        assert.equal(invoke(root, 'select', '--split', `${index}/2`, '--emit-selection', path).code, EXIT.ok)
+        return emitted(path).files ?? []
+      })
+      assert.deepEqual(files, [added])
+    })
+  })
+
+  test('--emit-selection-dir gives a spec with no known test to its suite', () => {
+    withNeverRunSpec((root, dir, added) => {
+      const suites = ['--suite', 'old=tests/a.spec.ts', '--suite', 'new=tests/new.spec.ts']
+      assert.equal(invoke(root, 'select', '--emit-selection-dir', dir, ...suites).code, EXIT.ok)
+      const own = emitted(join(dir, 'new.json'))
+      assert.deepEqual(own.files, [added])
+      // Adapters refuse a selection that names no test.
+      assert.ok((own.selected?.length ?? 0) > 0)
+      assert.equal(emitted(join(dir, 'old.json')).files, undefined)
+    })
+  })
+
+  test('--emit-selection-dir puts an unclaimed spec with no known test in _other.json', () => {
+    withNeverRunSpec((root, dir, added) => {
+      const suites = ['--suite', 'old=tests/a.spec.ts']
+      assert.equal(invoke(root, 'select', '--emit-selection-dir', dir, ...suites).code, EXIT.ok)
+      assert.deepEqual(emitted(join(dir, '_other.json')).files, [added])
+    })
   })
 
   test('--emit-selection-dir writes one file per suite and removes stale ones', () => {

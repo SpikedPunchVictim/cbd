@@ -28,7 +28,7 @@ export function invoke(cwd: string, ...argv: string[]): Captured {
   return { code, out, err }
 }
 
-const ref = (file: string, key: string, start: number, end: number): TouchRef => [
+export const ref = (file: string, key: string, start: number, end: number): TouchRef => [
   file,
   key,
   start,

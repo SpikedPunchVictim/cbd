@@ -406,13 +406,12 @@ function emitSuiteSelections(parsed: ParsedArgs, result: SelectResult, io: Io): 
 
   const matched = new Map<string, TestEntry[]>()
   const unmatched: TestEntry[] = []
+  const ownersOf = (file: string): Array<{ name: string }> => {
+    const relativePath = relative(parsed.root, file).split(sep).join('/')
+    return suites.filter((suite) => matchesAnyGlob(relativePath, suite.globs) !== null)
+  }
   for (const test of result.selected) {
-    if (test.file === null) {
-      unmatched.push(test)
-      continue
-    }
-    const relativePath = relative(parsed.root, test.file).split(sep).join('/')
-    const owners = suites.filter((suite) => matchesAnyGlob(relativePath, suite.globs) !== null)
+    const owners = test.file === null ? [] : ownersOf(test.file)
     if (owners.length === 0) unmatched.push(test)
     for (const owner of owners) {
       const list = matched.get(owner.name) ?? []
@@ -421,29 +420,42 @@ function emitSuiteSelections(parsed: ParsedArgs, result: SelectResult, io: Io): 
     }
   }
 
+  // A whole file goes by its own path: it may have no test to follow.
+  const matchedFiles = new Map<string, string[]>()
+  const unmatchedFiles: string[] = []
+  for (const path of result.selection.files ?? []) {
+    const owners = ownersOf(path)
+    if (owners.length === 0) unmatchedFiles.push(path)
+    for (const owner of owners) matchedFiles.set(owner.name, [...(matchedFiles.get(owner.name) ?? []), path])
+  }
+  // Adapters refuse a selection that names no test. A suite with only whole files
+  // gets every selected name; those of other suites match nothing in it, or add to it.
+  const write = (path: string, tests: TestEntry[], whole: string[]): void => {
+    writeSelection(path, tests.length === 0 ? result.selected : tests, whole)
+  }
+
   let wrote = 0
   let removed = 0
   for (const file of files) {
     const tests = matched.get(file.name) ?? []
-    if (tests.length === 0) {
+    const whole = matchedFiles.get(file.name) ?? []
+    if (tests.length === 0 && whole.length === 0) {
       if (existsSync(file.path)) {
         unlinkSync(file.path)
         removed += 1
       }
       continue
     }
-    // A whole file goes to the suites its tests went to.
-    const named = new Set(tests.map((test) => test.file))
-    writeSelection(file.path, tests, (result.selection.files ?? []).filter((path) => named.has(path)))
+    write(file.path, tests, whole)
     writtenNames.add(basename(file.path))
     wrote += 1
   }
-  if (unmatched.length > 0) {
-    const named = new Set(unmatched.map((test) => test.file))
-    writeSelection(other, unmatched, (result.selection.files ?? []).filter((path) => named.has(path)))
+  if (unmatched.length > 0 || unmatchedFiles.length > 0) {
+    write(other, unmatched, unmatchedFiles)
     writtenNames.add('_other.json')
     wrote += 1
-    io.err(`cbd: ${plural(unmatched.length, 'selected test')} matched no suite; wrote ${other}`)
+    const what = unmatched.length > 0 ? plural(unmatched.length, 'selected test') : plural(unmatchedFiles.length, 'file')
+    io.err(`cbd: ${what} matched no suite; wrote ${other}`)
   } else if (existsSync(other)) {
     unlinkSync(other)
     removed += 1

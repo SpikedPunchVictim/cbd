@@ -469,6 +469,7 @@ function splitSelection(
   for (const test of selected) {
     weights.set(unit(test), (weights.get(unit(test)) ?? 0) + (test.durationMs ?? typical))
   }
+  const tested = new Set(weights.keys())
   for (const file of selection.files ?? []) {
     const key = unit({ file, title: '' })
     if (!weights.has(key)) weights.set(key, typical)
@@ -476,11 +477,21 @@ function splitSelection(
   const loads = new Array<number>(total).fill(0)
   const mine = new Set<string>()
   const ordered = [...weights].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-  for (const [key, weight] of ordered) {
-    const lightest = loads.indexOf(Math.min(...loads))
+  // Adapters refuse a selection that names no test, so a whole file with none goes
+  // with a share that has one.
+  const named = new Set<number>()
+  const place = (key: string, weight: number): void => {
+    let lightest = -1
+    for (let at = 0; at < total; at += 1) {
+      if (!tested.has(key) && named.size > 0 && !named.has(at)) continue
+      if (lightest === -1 || loads[at]! < loads[lightest]!) lightest = at
+    }
     loads[lightest]! += weight
+    if (tested.has(key)) named.add(lightest)
     if (lightest === index - 1) mine.add(key)
   }
+  for (const [key, weight] of ordered) if (tested.has(key)) place(key, weight)
+  for (const [key, weight] of ordered) if (!tested.has(key)) place(key, weight)
 
   selection.tests = selection.tests.filter((at) => mine.has(unit(tests[at]!)))
   const owed = (selection.owed ?? []).filter((test) => mine.has(unit(test)))
