@@ -76,6 +76,11 @@ until a tag is pushed and the publish workflow runs.
   failed, when every failed command recorded a failed test. The failed tests stay owed and the exit
   status stays non-zero.
 
+- An incremental build forgot, for a test it ran again, the files the test's process had loaded and
+  the data read there. A run narrowed to some spec files does not load the others, so a later change
+  to one of them, or to what only it imports, **missed** that test. Both are now kept, and new
+  tests in that process get them too, until `build --full`.
+
 - Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
   read as deleted.
 

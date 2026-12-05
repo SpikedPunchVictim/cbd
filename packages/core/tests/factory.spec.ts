@@ -969,6 +969,53 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a narrowed re-record keeps the files its process loaded before', () => {
+    const { repo, a, spec, cleanup } = prepared()
+    try {
+      const root = dirname(dirname(a))
+      const other = join(dirname(spec), 'b.spec.ts')
+      // Only the sibling spec imports it.
+      const support = join(root, 'src/support.ts')
+      repo.write('tests/b.spec.ts', "import '../src/support.js'\n")
+      repo.write('src/support.ts', 'globalThis.flag = 1\n')
+      repo.write('data/table.json', '[1]\n')
+      let head = repo.commit('b')
+      const cbd = createCbd({ root: repo.root })
+      const touches = [ref(a, 'add@0', 1, 3)]
+      const lines = shardText(head, [
+        { title: 'a', file: spec, touches },
+        { title: 'b', file: other, touches },
+      ], { buckets: { load: [ref(support, '<module>@0', 1, 1)] } }).split('\n')
+      // Read between tests, so charged to every test of the process.
+      lines.splice(1, 0, JSON.stringify({ type: 'loadReads', file: null, reads: [join(root, 'data/table.json')] }))
+      writeShard(repo.root, 'run.ndjson', lines.join('\n'))
+      cbd.build()
+
+      // Narrowed to a.spec, so its sibling and what it imports never load.
+      repo.write('notes.md', 'two\n')
+      head = repo.commit('two')
+      writeShard(repo.root, 'run.ndjson', shardText(head, [
+        { title: 'a', file: spec, touches },
+        { title: 'added', file: spec, touches },
+      ]))
+      cbd.build({ incremental: true })
+
+      const { map } = loadMap(repo.root, head)
+      for (const [path, text] of [
+        ['src/support.ts', 'globalThis.flag = 2\n'],
+        ['data/table.json', '[2]\n'],
+      ] as const) {
+        repo.write(path, text)
+        const { selection } = cbd.select()
+        const named = selection.tests.map((index) => map.tests[index]!.title).sort()
+        assert.deepEqual(named, ['a', 'added', 'b'], `${path} ${JSON.stringify(selection.reasons)}`)
+        repo.git(['checkout', '--', path])
+      }
+    } finally {
+      cleanup()
+    }
+  })
+
   test('an incremental build treats a rename as a change to both paths', () => {
     const { repo, commit, cleanup } = prepared()
     try {

@@ -907,7 +907,10 @@ window to re-record. A dropped test that declared an opaque dependency keeps tha
 evidence attached — its stale ranges and reads still go — so any in-scope change continues to select
 it. The earlier map's `@load`/`@between`/`@teardown`
 buckets and its per-shard load attribution are carried for the tests that are carried: a function that
-ran while modules loaded still selects the tests that loaded it. A bucket reference whose function the
+ran while modules loaded still selects the tests that loaded it. They are carried for the tests run
+again too, and for new tests sharing their process now, as are shard-wide reads: a run narrowed to some
+spec files never loads the others, which a full run would. So an incremental map only gains observers
+until a full build. A bucket reference whose function the
 change overlaps is replaced by what this run saw, and the file is marked `partial` when the run did not
 load it. A file loaded by a test that was dropped, is not owed and was not removed is marked
 `partial` too, since that test can no longer be named as an observer. The trade is explicit: a

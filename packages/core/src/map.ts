@@ -1358,18 +1358,50 @@ export function carryMap(
     return out
   }
 
-  // Next's groups keep their indices (its tests come first); base's follow its carried
-  // tests. A member that was not carried has no entry in `newIndex` and drops out.
+  // What a whole base process was charged with, who now has it. A run narrowed to
+  // some spec files never loads the others, which a full run would. So a test run
+  // again keeps it, and a new test in its process this time gets it too, having no
+  // earlier record of its own.
+  const ranAt = new Map(next.tests.map((test, index) => [keyOf(test), index]))
+  const processesOf = new Map<number, number[]>()
+  for (const [group, members] of (next.shardTests ?? []).entries()) {
+    for (const index of members) {
+      const groups = processesOf.get(index)
+      if (groups === undefined) processesOf.set(index, [group])
+      else groups.push(group)
+    }
+  }
+  const knownKeys = new Set(base.tests.map(keyOf))
+  const inheritors = (members: readonly number[]): number[] => {
+    const heirs = new Set<number>()
+    const processes = new Set<number>()
+    for (const index of members) {
+      const kept = newIndex.get(index) ?? keptIndex.get(index)
+      if (kept !== undefined) {
+        heirs.add(kept)
+        continue
+      }
+      const ran = ranAt.get(keyOf(base.tests[index]!))
+      if (ran === undefined) continue
+      heirs.add(ran)
+      for (const group of processesOf.get(ran) ?? []) processes.add(group)
+    }
+    for (const group of processes) {
+      for (const index of next.shardTests![group]!) {
+        if (!knownKeys.has(keyOf(next.tests[index]!))) heirs.add(index)
+      }
+    }
+    return [...heirs].sort((a, b) => a - b)
+  }
+
+  // Next's groups keep their indices (its tests come first).
   const readGroups: ReadGroup[] = (next.readGroups ?? []).map((group) => ({
     tests: [...group.tests],
     reads: [...group.reads],
     dirReads: [...group.dirReads],
   }))
   for (const group of base.readGroups ?? []) {
-    const members = group.tests
-      .map((index) => newIndex.get(index))
-      .filter((at): at is number => at !== undefined)
-      .sort((a, b) => a - b)
+    const members = inheritors(group.tests)
     if (members.length === 0) continue
     readGroups.push({ tests: members, reads: [...group.reads], dirReads: [...group.dirReads] })
   }
@@ -1388,17 +1420,14 @@ export function carryMap(
   }
 
   // Who loaded each file: this run's processes, and the base's for the tests it
-  // carries. Without the base's half the answer would be too narrow, so a base
-  // that cannot say leaves the map unable to, and such a change answers `all`.
+  // knew. Without the base's half the answer would be too narrow, so a base that
+  // cannot say leaves the map unable to, and such a change answers `all`.
   const observers: Pick<CoverageMap, 'shardTests' | 'loadShards'> = {}
   if (base.shardTests !== undefined && base.loadShards !== undefined) {
     const shardTests = (next.shardTests ?? []).map((members) => [...members])
     const at = new Map(shardTests.map((members, index) => [members.join(), index]))
     const baseAt = base.shardTests.map((members) => {
-      const moved = members
-        .map((index) => newIndex.get(index) ?? keptIndex.get(index))
-        .filter((index): index is number => index !== undefined)
-        .sort((a, b) => a - b)
+      const moved = inheritors(members)
       if (moved.length === 0) return undefined
       let index = at.get(moved.join())
       if (index === undefined) {

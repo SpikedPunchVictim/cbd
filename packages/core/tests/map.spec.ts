@@ -1491,7 +1491,8 @@ test('carryMap: a group member re-recorded by the new build is not poison', () =
   const next = mergeShards([shard('s2', [testRecord('same', [])])], { commit: 'n', builtAt: 'T2' })
   const carried = carryMap(base, next, new Set())
   assert.equal(carried.partial, undefined)
-  assert.deepEqual(testsReading(carried, '/repo/data.json'), [1])
+  // Both: this run may simply not have loaded whatever read it.
+  assert.deepEqual(testsReading(carried, '/repo/data.json'), [0, 1])
 })
 
 test('group paths are stored relative and resolved on load; the version is 3', () => {
