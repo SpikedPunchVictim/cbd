@@ -329,7 +329,8 @@ function buildAfterRun(
           (existsSync(map) ? ` The map at ${shown(options.root, map)} is unchanged.` : '') +
           ' This run\'s shards were removed.',
       )
-      return null
+      // The tests' result stands, unless the config asks for a map or a failure.
+      return options.config.requireClean === true ? EXIT.error : null
     }
     const message = error instanceof Error ? error.message : String(error)
     // Core's errors already carry the prefix; adding a second one read as

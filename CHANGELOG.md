@@ -28,8 +28,9 @@ until a tag is pushed and the publish workflow runs.
 - **A map recorded over uncommitted edits missed tests.** Its line numbers were the edited file's,
   filed under the commit, so a later change could land on the wrong function: a **miss**. A build
   now refuses, names the file and keeps the map already there, when the recording ran, loaded,
-  read or listed a file that differs from its commit. `collect` still returns the test result, and
-  `collect` builds nothing if HEAD moved while the tests ran. Commit the file, or ignore it in git
+  read or listed a file that differs from its commit. `collect` still returns the test result (an
+  error with `requireClean`, which asks for a map or a failure), and `collect` builds nothing if
+  HEAD moved while the tests ran. Commit the file, or ignore it in git
   if a test writes it. `collect` and `run` note the files that differ when they start
   (`<stem>.start.json` beside the shard), so a file edited at the start and reverted before the
   build still counts. The refusal also covers a read joined to its source by a source map or

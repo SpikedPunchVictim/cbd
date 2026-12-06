@@ -423,6 +423,8 @@ test.group('cbd collect', () => {
       writeFileSync(join(root, 'cbd.config.json'), '{ "requireClean": true }')
       const refused = invoke(root, 'collect', '--no-select', '--', process.execPath, runner, join(root, 'log.ndjson'), a, spec)
       assert.match(refused.err.join('\n'), /This run's shards were removed/)
+      // requireClean asks for a map or a failure, so a run that builds none is not a green one.
+      assert.equal(refused.code, EXIT.error)
       assert.deepEqual(
         readdirSync(join(root, '.cbd', 'shards')).filter((name) => name.startsWith('collect-')),
         [],

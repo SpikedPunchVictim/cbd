@@ -461,7 +461,7 @@ overrides it; `--config` selects the config file.
 - A recording that ran, loaded, read or listed a file that differs from its commit builds **no map**,
   names the file, and leaves the map already there. Its line numbers and behaviour are those of
   bytes the commit does not hold, and an edit reverted later shows in no diff. `collect` still
-  returns the test result. Commit or revert the file, or ignore it in git if a test writes it. A
+  returns the test result, or an error when `requireClean` is set. Commit or revert the file, or ignore it in git if a test writes it. A
   file counts if it differs from the map's commit at build time, which includes a commit made since
   the recording, or from HEAD when the run started: `collect` and `run` note those files in a
   `<stem>.start.json` beside the shards, which `gc` prunes with them. It also counts when the
