@@ -20,7 +20,7 @@ import {
 import { realpath } from '../src/paths.js'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
@@ -326,7 +326,11 @@ test.group('createCbd', () => {
       // Any real text file outside the fixture repository and the temp directory: this
       // spec, unless the checkout is itself under the temp directory.
       const here = fileURLToPath(import.meta.url)
-      const underTemp = [tmpdir(), '/tmp'].some((dir) => !relative(realpath(dir), here).startsWith('..'))
+      const underTemp = [tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp'])].some((dir) => {
+        // Another drive gives an absolute path back, not a `..` one.
+        const rel = relative(realpath(dir), here)
+        return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+      })
       const sibling = underTemp ? process.execPath : here
       writeShard(
         repo.root,
@@ -338,7 +342,8 @@ test.group('createCbd', () => {
         ]),
       )
       const cbd = createCbd({ root: repo.root })
-      assert.equal(cbd.build().unseenCode?.length, 1)
+      const built = cbd.build()
+      assert.equal(built.unseenCode?.length, 1, `outside file ${sibling}, repo ${repo.root}, built ${JSON.stringify(built.unseenCode)}`)
       // Editing `a` reaches its own test and, with it, the one no diff can speak for.
       repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
       assert.deepEqual(cbd.select().selected.map((entry) => entry.title).sort(), ['linked', 'local'])
