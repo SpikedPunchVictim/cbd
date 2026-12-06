@@ -26,6 +26,7 @@ import {
   INCLUDE_SELF_ENV,
   SELECTION_ENV,
 } from '../src/env.js'
+import { canonicalPath } from '../src/paths.js'
 
 function tempDir(): { dir: string; path: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-selection-'))
@@ -228,11 +229,15 @@ test('the light setting names whole spec files and single tests', () => {
   const { dir, cleanup } = tempDir()
   try {
     const path = join(dir, 'light.json')
-    writeFileSync(path, JSON.stringify({ files: ['/r/tests/rules*'], tests: [['/r/tests/a.spec.ts', 'slow']] }))
+    // The setting names files by their canonical paths, whatever the platform spells them like.
+    const tests = join(canonicalPath(dir), 'tests')
+    const rules = join(tests, 'rules.spec.ts')
+    const single = join(tests, 'a.spec.ts')
+    writeFileSync(path, JSON.stringify({ files: [join(tests, 'rules*')], tests: [[single, 'slow']] }))
     const light = lightFromEnv({ [LIGHT_ENV]: path })
-    assert.equal(light('anything', '/r/tests/rules.spec.ts'), true)
-    assert.equal(light('slow', '/r/tests/a.spec.ts'), true)
-    assert.equal(light('quick', '/r/tests/a.spec.ts'), false)
+    assert.equal(light('anything', rules), true)
+    assert.equal(light('slow', single), true)
+    assert.equal(light('quick', single), false)
     assert.equal(light('slow', null), false)
   } finally {
     cleanup()

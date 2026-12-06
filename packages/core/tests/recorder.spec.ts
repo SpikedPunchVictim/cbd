@@ -4,11 +4,12 @@
  * bucket — the bookkeeping that decides what the selector can attribute.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
+import { canonicalPath } from '../src/paths.js'
 import { Recorder } from '../src/recorder.js'
 import { installReadTracking } from '../src/read-tracker.js'
 import { recordEnv } from '../src/record.js'
@@ -228,7 +229,7 @@ test('a second run on a recorder with the tracker installed fingerprints the fil
       sink,
       commit: 'c0ffee',
     })
-    const file = realpathSync(join(tree.outDir, 'mod.js'))
+    const file = canonicalPath(join(tree.outDir, 'mod.js'))
     const stop = installReadTracking(recorder)
     try {
       for (const title of ['one', 'two']) {
@@ -238,7 +239,8 @@ test('a second run on a recorder with the tracker installed fingerprints the fil
         recorder.testEnd(title, 'passed')
         recorder.runEnd()
         const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
-        assert.equal(Object.keys(stamps?.type === 'readStamps' ? stamps.stamps : {}).includes(file), true, title)
+        const keys = Object.keys(stamps?.type === 'readStamps' ? stamps.stamps : {})
+        assert.equal(keys.includes(file), true, `${title}: ${file} not in ${JSON.stringify(keys)}`)
       }
     } finally {
       stop()
