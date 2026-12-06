@@ -230,6 +230,11 @@ export function prepared(options: PreparedOptions = {}): PreparedRepo {
   }
   repo.write('src/a.ts', 'export function add(a, b) {\n  return a + b;\n}\n')
   repo.write('tests/a.spec.ts', "import { add } from '../src/a.js'\n")
+  // Files a bucket names have to be in the commit, or the recording would be of
+  // uncommitted code.
+  for (const entries of Object.values(options.buckets ?? {})) {
+    for (const [file, , , end] of entries) repo.write(file, '// seed\n'.repeat(Math.max(end, 1)))
+  }
   const commit = repo.commit('base')
 
   const at = (file: string, key: string, start: number, end: number): TouchRef =>

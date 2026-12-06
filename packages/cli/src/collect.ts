@@ -34,6 +34,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { basename, dirname, extname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
+  DirtyRecordingError,
   GRANULARITY_ENV,
   INSPECT_ALLOW_REMOTE_ENV,
   INSPECT_ENV,
@@ -313,6 +314,11 @@ function buildAfterRun(
         `cbd: left the map at ${shown(options.root, map)} unchanged — this run's shard is ` +
           `stale: ${error.message}`,
       )
+      return null
+    }
+    // The tests ran and their result stands; the map describes a tree that is gone.
+    if (error instanceof DirtyRecordingError) {
+      err(error.message + (existsSync(map) ? ` The map at ${shown(options.root, map)} is unchanged.` : ''))
       return null
     }
     const message = error instanceof Error ? error.message : String(error)

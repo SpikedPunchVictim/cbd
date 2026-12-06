@@ -24,13 +24,11 @@ until a tag is pushed and the publish workflow runs.
   nothing: a **miss** in monorepo packages. Everything inside the repository now counts. Record
   again.
 - **A map recorded over uncommitted edits missed tests.** Its line numbers were the edited file's,
-  filed under the commit, so a later change could land on the wrong function: a **miss**. Such a map
-  now runs everything until rebuilt from committed files, and `collect` builds nothing if HEAD moved
-  while the tests ran.
-- **A case added to a table in a source file did not run.** A spec that makes tests from what a
-  module exports (`for (const rule of rules) test(…)`) selected only the tests already in the map: a
-  **miss**, and a lasting one on `node:test`. A change to code that ran while spec files loaded now
-  also lists those files in `selection.files`, so they run whole.
+  filed under the commit, so a later change could land on the wrong function: a **miss**. A build
+  now refuses, names the file and keeps the map already there, when the recording ran, loaded,
+  read or listed a file that differs from its commit. `collect` still returns the test result, and
+  `collect` builds nothing if HEAD moved while the tests ran. Commit the file, or ignore it in git
+  if a test writes it.
 - `cbd build` now says which shards it left out because they were recorded at another commit, in a
   line of output and in `skippedShards` with `--format json`. A script that empties the shard folder
   before recording can fail on it: HEAD moved while it recorded.

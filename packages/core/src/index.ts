@@ -76,7 +76,7 @@ export {
   type TestEntry,
 } from './map.js'
 
-export { StaleShardError } from './resolve.js'
+export { DirtyRecordingError, StaleShardError } from './resolve.js'
 
 export {
   mutantTests,

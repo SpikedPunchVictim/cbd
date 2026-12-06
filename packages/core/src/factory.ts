@@ -26,6 +26,7 @@ import { changesSince, commitsSince, headCommit, mergeChanges, type Change } fro
 import { envConfig } from './config.js'
 import { moduleScopeUnchangedFiles } from './emit-check.js'
 import { matchesAnyGlob } from './glob.js'
+import { DirtyRecordingError } from './resolve.js'
 import {
   buildMap,
   functionsForTest,
@@ -1116,15 +1117,9 @@ export function createCbd(configured: CbdConfig): Cbd {
       )
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied
-      const depended = new Set([
-        ...Object.keys(map.files),
-        ...[...map.load, ...map.between, ...map.teardown].map((ref) => ref[0]),
-        ...Object.keys(map.reads ?? {}),
-      ])
-      const mismatched = dirtied.filter(
-        (file) => depended.has(file) || map.dirReads?.[dirname(file)] !== undefined,
+      const depended = uncommitted.filter(
+        (file) => executed.has(file) || [...listed].some((dir) => inside(file, dir)),
       )
-      if (mismatched.length > 0) map.dirtyEvidence = mismatched
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
@@ -1310,6 +1305,15 @@ export function createCbd(configured: CbdConfig): Cbd {
             (named.length === 0 ? '' : `: ${named.slice(0, 10).join(', ')}`) +
             (named.length > 10 ? ` and ${String(named.length - 10)} more` : '') +
             '. Commit or stash, record again, and build.',
+        )
+      }
+      if (depended.length > 0) {
+        throw new DirtyRecordingError(
+          `cbd: no map built: the recording ran or read files that differ from commit ${commit.slice(0, 7)}: ` +
+            `${depended.slice(0, 5).map((file) => relative(root, file)).join(', ')}` +
+            `${depended.length > 5 ? ` and ${depended.length - 5} more` : ''}. ` +
+            'Commit or revert them, or ignore them in git if a test writes them, then record again.',
+          depended,
         )
       }
       const saved = saveMap(root, out, stateDir, mapsDir)

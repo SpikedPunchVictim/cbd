@@ -137,6 +137,23 @@ export class StaleShardError extends Error {
   }
 }
 
+/**
+ * The recording ran or read files that differ from its commit.
+ *
+ * The map would file line numbers and behaviour of bytes the commit does not hold,
+ * and an edit reverted later shows in no diff. A distinct type because the answer
+ * is always "commit or revert, then record again", and the map already there stays.
+ */
+export class DirtyRecordingError extends Error {
+  constructor(
+    message: string,
+    readonly files: string[],
+  ) {
+    super(message)
+    this.name = 'DirtyRecordingError'
+  }
+}
+
 interface Identity {
   file: string
   key: string

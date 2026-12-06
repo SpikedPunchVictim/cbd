@@ -50,6 +50,7 @@ test.group('cbd collect', () => {
     try {
       assert.equal(invoke(root, 'build').code, EXIT.ok)
       repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      repo.commit('edit a')
       const log = join(root, 'log.ndjson')
 
       const result = invoke(
@@ -183,13 +184,14 @@ test.group('cbd collect', () => {
     const { repo, root, a, spec, runner, cleanup } = prepared()
     try {
       assert.equal(invoke(root, 'build').code, EXIT.ok)
-      // The base shard was recorded against the committed bytes; this edit makes
-      // it stale. It belongs to an earlier run, so the rebuild must use this run's
-      // shard and succeed instead of refusing on the older one.
+      // The base shard was measured against the file as it was; rewriting it, even
+      // to the same bytes, makes the shard stale. It belongs to an earlier run, so
+      // the rebuild must use this run's shard and succeed instead of refusing on it.
       repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      repo.git(['checkout', '--', 'src/a.ts'])
       const log = join(root, 'log.ndjson')
 
-      const result = invoke(root, 'collect', '--', process.execPath, runner, log, a, spec)
+      const result = invoke(root, 'collect', '--no-select', '--', process.execPath, runner, log, a, spec)
 
       assert.equal(result.code, EXIT.ok, 'a stale shard must not fail the test command')
       assert.doesNotMatch(result.err.join('\n'), /left the map .* unchanged/)
@@ -353,46 +355,25 @@ test.group('cbd collect', () => {
     }
   })
 
-  test('a file edited in the dirty base and since reverted is partial after a narrowed run', () => {
+  test('collect over an edited file the tests ran builds no map and keeps the old one', () => {
     const { repo, root, a, spec, runner, cleanup } = prepared()
     try {
-      const b = join(root, 'src', 'b.ts')
-      const bSpec = join(root, 'tests', 'b.spec.ts')
-      repo.write('src/b.ts', 'export function sub(a, b) {\n  return a - b;\n}\n')
-      repo.write('tests/b.spec.ts', "import { sub } from '../src/b.js'\n")
-      const head = repo.commit('add b')
-      // The base recording sees b with an edit that is never committed.
-      repo.write('src/b.ts', 'export function sub(a, b) {\n  return a - b - 0;\n}\n')
-      writeFileSync(
-        join(root, '.cbd', 'shards', 'run.ndjson'),
-        shardText(head, [
-          { title: 'adds', file: spec, touches: [[a, 'add@0', 1, 3]] },
-          { title: 'subtracts', file: bSpec, touches: [[b, 'sub@0', 1, 3]] },
-        ]),
-      )
       assert.equal(invoke(root, 'build').code, EXIT.ok)
-      assert.deepEqual(loadMap(root, head).map.dirtyFiles, [b])
-
-      repo.git(['checkout', '--', 'src/b.ts'])
+      const head = repo.git(['rev-parse', 'HEAD']).trim()
+      const file = loadMap(root, head).path
+      const before = readFileSync(file, 'utf8')
       repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
-      const result = invoke(
-        root,
-        'collect',
-        '--',
-        process.execPath,
-        runner,
-        join(root, 'log.ndjson'),
-        a,
-        spec,
-      )
+
+      const result = invoke(root, 'collect', '--no-select', '--', process.execPath, runner, join(root, 'log.ndjson'), a, spec)
 
       assert.equal(result.code, EXIT.ok)
-      const map = loadMap(root, head).map
-      // A base recorded over an edit answers all, so everything the runner has ran.
-      assert.deepEqual(map.tests.map((entry) => entry.title).sort(), ['adds', 'reads', 'subtracts'])
-      assert.deepEqual(map.partial, [b])
-      const later = invoke(root, 'select', '--change', 'src/b.ts:1')
-      assert.equal(later.code, EXIT.all)
+      assert.match(result.err.join('\n'), /no map built.*src\/a\.ts/)
+      assert.equal(readFileSync(file, 'utf8'), before)
+      // The map the edit started from still names the tests it reaches.
+      const answer = JSON.parse(invoke(root, 'select', '--format', 'json').out.join('\n')) as {
+        selection: { reasons: Array<{ kind: string; file?: string }> }
+      }
+      assert.ok(answer.selection.reasons.some((reason) => reason.kind === 'function' && reason.file === a))
     } finally {
       cleanup()
     }

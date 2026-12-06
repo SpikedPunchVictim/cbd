@@ -21,6 +21,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
+import { DirtyRecordingError } from '../src/resolve.js'
 import { createCbd, nearestMapCommit, type BuildResult } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
@@ -466,7 +467,7 @@ test.group('createCbd', () => {
     }
   })
 
-  test('an uncommitted file outside the root that a test only read makes the map dirty', () => {
+  test('an uncommitted file outside the root that a test only read stops the map', () => {
     const repo = tempRepo()
     try {
       const top = realpath(repo.root)
@@ -479,14 +480,12 @@ test.group('createCbd', () => {
       repo.write('lib/other.json', '{}\n')
       const commit = repo.commit('base')
       writeShard(root, 'run.ndjson', shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [data] }]))
-      const dirty = (): boolean | undefined => {
-        createCbd({ root }).build()
-        return loadMap(root, commit).map.dirty
-      }
+      const cbd = createCbd({ root })
       repo.write('lib/other.json', '[]\n')
-      assert.equal(dirty(), false)
+      cbd.build()
+      assert.equal(loadMap(root, commit).map.dirty, false)
       repo.write('lib/data.json', '[]\n')
-      assert.equal(dirty(), true)
+      assert.throws(() => cbd.build(), /\.\.\/lib\/data\.json/)
     } finally {
       repo.cleanup()
     }
@@ -524,33 +523,34 @@ test.group('createCbd', () => {
     }
   })
 
-  test('a map recorded over uncommitted edits answers all, even after they are reverted', () => {
+  test('a recording over uncommitted edits to code the tests ran builds no map', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
       const cbd = createCbd({ root: repo.root })
       const record = (): void => {
         writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }]))
       }
-      // An edit to a file no test depends on is not held against the map.
-      repo.write('notes.md', 'draft\n')
       record()
       cbd.build({ full: true })
-      assert.equal(loadMap(repo.root, commit).map.dirtyEvidence, undefined)
-      rmSync(join(repo.root, 'notes.md'))
+      const mapFile = join(realpath(repo.root), '.cbd/maps', commit, 'map.json')
+      const before = readFileSync(mapFile, 'utf8')
 
       // These line numbers are the edited file's, not the commit's.
       repo.write('src/a.ts', '// new line\nexport function add(a, b) {\n  return a + b;\n}\n')
       record()
-      cbd.build({ full: true })
-      const edited = cbd.select().selection
-      assert.equal(edited.mode, 'all')
-      assert.deepEqual(edited.reasons.filter((reason) => reason.kind === 'all'), [{ kind: 'all', why: 'dirty-recording', file: a }])
-      repo.git(['checkout', '--', 'src/a.ts'])
-      assert.equal(cbd.select().selection.mode, 'all')
+      assert.throws(() => cbd.build({ full: true }), (error: unknown) => {
+        assert.ok(error instanceof DirtyRecordingError)
+        assert.match(error.message, /src\/a\.ts/)
+        return true
+      })
+      // The map for the commit is as it was, so the edit still selects from it.
+      assert.equal(readFileSync(mapFile, 'utf8'), before)
+      repo.write('src/a.ts', '// new line\nexport function add(a, b) {\n  return b + a;\n}\n')
+      assert.equal(cbd.select().selection.mode, 'subset')
 
+      repo.git(['checkout', '--', 'src/a.ts'])
       record()
       cbd.build({ full: true })
-      assert.equal(cbd.select().selection.mode, 'subset')
     } finally {
       cleanup()
     }
@@ -563,8 +563,53 @@ test.group('createCbd', () => {
       writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 2, 4)] }]))
       repo.commit('while the tests ran')
       const cbd = createCbd({ root: repo.root })
-      cbd.build({ commit })
-      assert.equal(cbd.select().selection.mode, 'all')
+      assert.throws(() => cbd.build({ commit }), DirtyRecordingError)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('uncommitted files the tests did not depend on do not stop the map', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      repo.write('notes.md', 'draft\n')
+      repo.write('fixtures/unlisted.txt', 'x\n')
+      writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }]))
+      const result = createCbd({ root: repo.root }).build({ full: true })
+      assert.equal(result.tests, 1)
+      assert.equal(loadMap(repo.root, commit).map.dirty, true)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('data read while a spec loaded counts as depended on', () => {
+    const { repo, a, spec, cleanup } = prepared()
+    try {
+      repo.write('fixtures/config.json', '{"mode":"fast"}\n')
+      const head = repo.commit('fixture')
+      repo.write('fixtures/config.json', '{"mode":"slow"}\n')
+      const lines = shardText(head, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }]).split('\n')
+      const config = join(realpath(repo.root), 'fixtures/config.json')
+      lines.splice(1, 0, JSON.stringify({ type: 'loadReads', file: null, reads: [config], dirReads: [] }))
+      writeShard(repo.root, 'run.ndjson', lines.join('\n'))
+      assert.throws(() => createCbd({ root: repo.root }).build({ full: true }), /fixtures\/config\.json/)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a file anywhere under a directory the tests listed counts as depended on', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const root = realpath(repo.root)
+      repo.write('fixtures/one.txt', '1\n')
+      const head = repo.commit('fixture')
+      repo.write('fixtures/sub/two.txt', '2\n')
+      const lines = shardText(head, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)], dirReads: [join(root, 'fixtures')] }]).split('\n')
+      writeShard(repo.root, 'run.ndjson', lines.join('\n'))
+      assert.throws(() => createCbd({ root: repo.root }).build({ full: true }), /fixtures\/sub\/two\.txt/)
+      assert.notEqual(head, commit)
     } finally {
       cleanup()
     }
@@ -725,7 +770,8 @@ test.group('createCbd', () => {
     try {
       const cbd = createCbd({ root: repo.root, requireClean: true })
       assert.equal(existsSync(cbd.build().path), true)
-      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      // Not a file the tests ran: requireClean counts it anyway.
+      repo.write('notes.md', 'draft\n')
       writeShard(
         repo.root,
         'run.ndjson',
@@ -734,14 +780,14 @@ test.group('createCbd', () => {
           { title: 'reads', file: spec, touches: [ref(a, 'add@0', 1, 3)] },
         ]),
       )
-      assert.throws(() => cbd.build(), /requireClean.*src[\\/]a\.ts/s)
+      assert.throws(() => cbd.build(), /requireClean.*notes\.md/s)
       assert.equal(createCbd({ root: repo.root }).build().tests, 2)
     } finally {
       cleanup()
     }
   })
 
-  test('an uncommitted sibling edit dirties a map that depends on it, and only then', () => {
+  test('an uncommitted sibling edit stops a map that depends on it, and only then', () => {
     const repo = tempRepo()
     try {
       const top = realpath(repo.root)
@@ -755,16 +801,16 @@ test.group('createCbd', () => {
       repo.write('.gitignore', '.cbd/\n')
       const commit = repo.commit('base')
       const cbd = createCbd({ root })
-      const dirty = (): boolean => {
-        const shard = shardText(commit, [{ title: 'adds', file: spec, touches: [ref(lib, 'add@0', 1, 3)] }])
-        writeShard(root, 'run.ndjson', shard)
-        cbd.build()
-        return loadMap(root, commit).map.dirty === true
+      const record = (): void => {
+        writeShard(root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [ref(lib, 'add@0', 1, 3)] }]))
       }
       repo.write('other/readme.js', 'two\n')
-      assert.equal(dirty(), false)
+      record()
+      cbd.build()
+      assert.equal(loadMap(root, commit).map.dirty, false)
       repo.write('lib/add.js', source.replace('a + b', 'b + a'))
-      assert.equal(dirty(), true)
+      record()
+      assert.throws(() => cbd.build(), DirtyRecordingError)
     } finally {
       repo.cleanup()
     }
@@ -792,7 +838,9 @@ test.group('createCbd', () => {
         repo.write(`tests/${name}.spec.ts`, '//\n')
         return join(realpath(repo.root), `tests/${name}.spec.ts`)
       })
-      writeShard(repo.root, 'run.ndjson', shardText(commit, specs.flatMap((file, at) => [
+      const head = repo.commit('specs')
+      assert.notEqual(head, commit)
+      writeShard(repo.root, 'run.ndjson', shardText(head, specs.flatMap((file, at) => [
         { title: `first ${String(at)}`, file, touches: [ref(a, 'add@0', 1, 3)] },
         { title: `second ${String(at)}`, file, touches: [ref(a, 'add@0', 1, 3)] },
       ])))
@@ -894,6 +942,7 @@ test.group('createCbd', () => {
       const answer = cbd.select()
       assert.ok(answer.selection.reasons.some((reason) => reason.kind === 'refresh'))
       assert.deepEqual(answer.selected.map((test) => test.title).sort(), ['adds', 'subtracts'])
+      repo.git(['checkout', '--', 'src/a.ts'])
       record('third', ['adds'], edited)
       cbd.build({ incremental: true })
       assert.equal(loadMap(repo.root, edited).map.nonGreen, undefined)
@@ -1266,6 +1315,7 @@ test.group('createCbd', () => {
       const { selection } = cbd.select()
       assert.deepEqual(selection.files, [spec])
       assert.ok(selection.reasons.some((reason) => reason.kind === 'unfinished'))
+      repo.git(['checkout', '--', 'src/a.ts'])
 
       const whole = writeShard(repo.root, 'whole.ndjson', shardText(commit, [
         { title: 'first', file: spec, touches },
@@ -2119,11 +2169,13 @@ test.group('createCbd', () => {
     const { repo, a, commit, cleanup } = prepared()
     try {
       const loadedOnly = join(realpath(repo.root), 'src/startup.ts')
+      repo.write('src/startup.ts', '// setup\n// setup\n')
+      const head = repo.commit('startup')
       writeShard(
         repo.root,
         'run.ndjson',
         shardText(
-          commit,
+          head,
           [
             { title: 'adds', file: null, touches: [ref(a, 'add@0', 1, 3)] },
             { title: 'reads', file: null, touches: [ref(a, 'add@0', 1, 3)] },
@@ -2159,11 +2211,13 @@ test.group('createCbd', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
       const loadedOnly = join(realpath(repo.root), 'src/seen-only.ts')
+      repo.write('src/seen-only.ts', '// seen\n// seen\n')
+      const head = repo.commit('seen only')
       writeShard(
         repo.root,
         'run.ndjson',
         shardText(
-          commit,
+          head,
           [
             { title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] },
             { title: 'reads', file: spec, touches: [ref(a, 'add@0', 1, 3)] },

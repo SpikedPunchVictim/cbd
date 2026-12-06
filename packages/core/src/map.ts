@@ -276,11 +276,6 @@ export interface CoverageMap {
    */
   dirtyFiles?: string[]
   /**
-   * The dirty files the tests ran, loaded, read or listed. The map describes bytes
-   * its commit does not hold, so it cannot narrow: a selection answers all.
-   */
-  dirtyEvidence?: string[]
-  /**
    * Test files whose recording was cut short (`build --partial`): the map may lack
    * some of their tests, so they run whole until a complete recording.
    */
@@ -1459,18 +1454,12 @@ export function carryMap(
     )
   }
 
-  // The base's own mid-edit evidence lasts only while a test is carried from it.
-  const dirtyEvidence = [
-    ...new Set([...(next.dirtyEvidence ?? []), ...(carried.length > 0 ? (base.dirtyEvidence ?? []) : [])]),
-  ].sort()
-
   return {
     version: MAP_VERSION,
     commit: next.commit,
     builtAt: next.builtAt,
     ...((next.dirty === true || base.dirty === true) ? { dirty: true } : {}),
     ...(dirtyFilesOf(next, base).length === 0 ? {} : { dirtyFiles: dirtyFilesOf(next, base) }),
-    ...(dirtyEvidence.length === 0 ? {} : { dirtyEvidence }),
     tests,
     files,
     ...(Object.keys(opaque).length === 0 ? {} : { opaque }),
@@ -1626,9 +1615,6 @@ function mapPaths(
     ...(map.dirtyFiles === undefined
       ? {}
       : { dirtyFiles: map.dirtyFiles.map((path) => to(root, path)) }),
-    ...(map.dirtyEvidence === undefined
-      ? {}
-      : { dirtyEvidence: map.dirtyEvidence.map((path) => to(root, path)) }),
     load: map.load.map((ref) => mapRef(root, ref, to)),
     between: map.between.map((ref) => mapRef(root, ref, to)),
     teardown: map.teardown.map((ref) => mapRef(root, ref, to)),

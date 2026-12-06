@@ -152,7 +152,9 @@ Every adapter follows the same pattern:
 2. Run the suite through `cbd collect`. The first run has no map, so it records every test and builds
    one. Later runs narrow to the tests the working-tree change reaches, record them, and update the
    map incrementally, so the tests that were skipped stay in it. A run whose test command fails
-   builds no map and leaves the existing one as it was, unless `--allow-failures` is passed. Use `--no-select` to record the full suite
+   builds no map and leaves the existing one as it was, unless `--allow-failures` is passed, and so
+   does one that ran a file you have edited but not committed. Commit before you record, as CI does,
+   and the map follows your commits. Use `--no-select` to record the full suite
    on purpose, for example on `main` in CI. A spec the earlier map knows that records nothing keeps
    its tests; `cbd build --full` starts clean.
    Several runner processes may share one `CBD_SHARD`: each writes its own file beside it.
@@ -456,10 +458,12 @@ overrides it; `--config` selects the config file.
   process or a separately started service, so `alwaysSelect` remains the escape hatch for those.
 - A shard whose source bytes changed since recording is refused (`StaleShardError`) rather than
   mapped to the wrong offsets.
-- A map recorded over uncommitted changes to files the tests ran or read runs **all** tests, naming
-  the files, until a build from committed files replaces it. `collect` builds no map if HEAD moved
-  while the tests ran. If your suite writes files into the repository and reads them, ignore them in
-  git, or every selection answers all.
+- A recording that ran, loaded, read or listed a file that differs from its commit builds **no map**,
+  names the file, and leaves the map already there. Its line numbers and behaviour are those of
+  bytes the commit does not hold, and an edit reverted later shows in no diff. `collect` still
+  returns the test result. Commit or revert the file, or ignore it in git if a test writes it. A
+  file counts if it differs from the map's commit at build time, which includes a commit made since
+  the recording.
 - A map that is dirty only in other files, or older than `maxAgeCommits`, warns, and with `strict`
   escalates to all.
 - An **incremental** map carries a test that was not re-run only when its spec file is unchanged and
