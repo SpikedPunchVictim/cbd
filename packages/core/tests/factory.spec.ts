@@ -523,6 +523,47 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a read made in a hook, and a directory listed, above the root count', () => {
+    const repo = tempRepo()
+    try {
+      const top = realpath(repo.root)
+      const root = join(top, 'pkg')
+      const spec = join(root, 'tests/a.spec.ts')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('pkg/tests/a.spec.ts', "test('reads', () => {})\ntest('lists', () => {})\n")
+      repo.write('shared/config.json', '{"mode":"fast"}\n')
+      repo.write('packages/foo/package.json', '{}\n')
+      repo.write('unrelated/notes.txt', 'notes\n')
+      const commit = repo.commit('base')
+      const lines = shardText(commit, [
+        { title: 'reads', file: spec, touches: [] },
+        { title: 'lists', file: spec, touches: [], dirReads: [join(top, 'packages')] },
+      ]).split('\n')
+      // A root hook read it, so it belongs to every test of the process.
+      lines.splice(1, 0, JSON.stringify({ type: 'loadReads', file: null, reads: [join(top, 'shared/config.json')], dirReads: [] }))
+      writeShard(root, 'run.ndjson', lines.join('\n'))
+      const cbd = createCbd({ root })
+      cbd.build()
+      const selected = (): string[] => cbd.select().selected.map((test) => test.title).sort()
+
+      repo.write('unrelated/notes.txt', 'changed\n')
+      assert.deepEqual(selected(), [])
+      repo.write('shared/config.json', '{"mode":"slow"}\n')
+      assert.deepEqual(selected(), ['lists', 'reads'])
+      repo.git(['checkout', '--', 'shared/config.json'])
+      assert.deepEqual(selected(), [])
+      // A new file below a listed directory, not only one directly in it.
+      repo.write('packages/bar/notes.txt', 'x\n')
+      assert.deepEqual(selected(), ['lists'])
+      rmSync(join(top, 'packages/bar'), { recursive: true })
+      // A new package nothing imports is unknown, which answers all.
+      repo.write('packages/baz/package.json', '{}\n')
+      assert.equal(cbd.select().selection.mode, 'all')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('a recording over uncommitted edits to code the tests ran builds no map', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

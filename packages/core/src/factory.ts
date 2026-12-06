@@ -787,10 +787,21 @@ function reachedFromRoot(root: string, map: CoverageMap): (change: Change) => bo
     ...Object.keys(map.reads ?? {}),
     ...Object.keys(map.dirReads ?? {}),
     ...[...map.load, ...map.between, ...map.teardown].map((ref) => ref[0]),
+    // What a hook or an import read, which belongs to a group of tests, not to one.
+    ...(map.readGroups ?? []).flatMap((group) => [...group.reads, ...group.dirReads]),
+    ...(map.importReads?.reads ?? []),
+    ...(map.importReads?.dirReads ?? []),
   ])
+  // A listed directory answers for everything below it, as `select` does.
+  const listed = [
+    ...Object.keys(map.dirReads ?? {}),
+    ...(map.readGroups ?? []).flatMap((group) => group.dirReads),
+    ...(map.importReads?.dirReads ?? []),
+  ]
   const outsideEvidence = [...evidence].filter((path) => !inside(path, root))
   const reaches = (path: string): boolean => {
     if (inside(path, root) || evidence.has(path) || evidence.has(dirname(path))) return true
+    if (listed.some((dir) => inside(path, dir))) return true
     const parts = relative(root, path).split(sep)
     const ups = parts.findIndex((part) => part !== '..')
     // Directly in a directory above the root.

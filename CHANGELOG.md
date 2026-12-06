@@ -21,8 +21,9 @@ until a tag is pushed and the publish workflow runs.
   process recorded only the first, and a narrowed run filtered the second's tests out: a **miss**.
   Such a recording now fails. Run each instance in its own process, and record again.
 - **A file read or directory listed outside `--root` was not recorded**, so changing it selected
-  nothing: a **miss** in monorepo packages. Everything inside the repository now counts. Record
-  again.
+  nothing: a **miss** in monorepo packages. Everything inside the repository that `include` allows
+  now counts. Selection also missed a file read by a root hook above the root, and a new file in a
+  directory listed from above it. Record again.
 - **A map recorded over uncommitted edits missed tests.** Its line numbers were the edited file's,
   filed under the commit, so a later change could land on the wrong function: a **miss**. A build
   now refuses, names the file and keeps the map already there, when the recording ran, loaded,
