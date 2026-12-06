@@ -879,7 +879,12 @@ function repoTop(root: string): string {
  * also answers for a path with a space or a line break.
  */
 function submodulePaths(top: string): string[] {
-  return git(top, ['ls-files', '--stage', '-z'])
+  // The listing grows with every tracked file; a cap would end every build in a large repository.
+  return execFileSync('git', ['ls-files', '--stage', '-z'], {
+    cwd: top,
+    encoding: 'utf8',
+    maxBuffer: Infinity,
+  })
     .split('\0')
     .flatMap((entry) => {
       const tab = entry.indexOf('\t')

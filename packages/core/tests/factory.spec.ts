@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { realpath } from '../src/paths.js'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -738,6 +740,40 @@ test.group('createCbd', () => {
     } finally {
       repo.cleanup()
       origin.cleanup()
+    }
+  })
+
+  test('a repository whose index listing is larger than the git output cap still builds', () => {
+    // `git ls-files --stage` is the one call that grows with every tracked file.
+    // A shim in front of git answers it with 17 MiB, past the 16 MiB a capped call allows.
+    if (process.platform === 'win32') return
+    const repo = tempRepo()
+    const shimDir = mkdtempSync(join(tmpdir(), 'cbd-git-shim-'))
+    const path = process.env.PATH
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('uses it', () => {})\n")
+      repo.write('src/a.js', 'exports.f = function f() {\n  return 1\n}\n')
+      const commit = repo.commit('base')
+      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+      writeFileSync(
+        join(shimDir, 'git'),
+        `#!/bin/sh\ncase "$*" in *"ls-files --stage -z"*) head -c 17000000 /dev/zero | tr '\\0' x; exit 0;; esac\nexec "${real}" "$@"\n`,
+      )
+      chmodSync(join(shimDir, 'git'), 0o755)
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses it', file: spec, touches: [ref(join(root, 'src/a.js'), 'f@0', 1, 3)] },
+      ]))
+      process.env.PATH = `${shimDir}:${path ?? ''}`
+      createCbd({ root }).build({ full: true })
+      process.env.PATH = path
+      assert.equal(loadMap(root, commit).map.tests.length, 1)
+    } finally {
+      process.env.PATH = path
+      rmSync(shimDir, { recursive: true, force: true })
+      repo.cleanup()
     }
   })
 
