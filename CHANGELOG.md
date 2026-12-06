@@ -14,6 +14,9 @@ until a tag is pushed and the publish workflow runs.
   environment or an `@jest-environment` comment wrote nothing, so the map did not hold its tests, but
   a narrowed run still filtered them out: a **miss**. A recording through `withCbd` now fails and
   names such files; run them separately, without cbd. If your project has any, record again.
+- Jest: `--reporters` on the command line replaced `withCbd`'s reporter, so a narrowed run that ran
+  nothing passed. It is now refused while recording or narrowing. Vitest's `--reporter` does the same
+  to cbd's reporter and cannot be detected; add the cbd reporter to the flags.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `cbd run` stops when another `begin` or `update` replaced its session while the command ran.

@@ -92,6 +92,9 @@ It does two things:
   `maxUpdates`. `cbd build --full` drops them.
 - Disable Vitest's own `@vitest/coverage-v8` during a collection: two coverage sessions on one isolate
   interfere.
+- `--reporter` on the command line replaces the config's reporters, cbd's with them, and nothing can
+  warn you: a narrowed run that ran nothing then passes. Add
+  `--reporter=@spikedpunch/cbd-vitest/reporter` beside yours.
 - A failing run under `--bail` leaves the shard incomplete and `cbd build` refuses it. Concurrent
   tests are refused while recording.
 - A separately started service is **not collected** by this adapter; with `CBD_SOCKET_DIR` set it

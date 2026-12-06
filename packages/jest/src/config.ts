@@ -129,6 +129,12 @@ export function withCbd<T extends Record<string, unknown>>(
   // Only the variable itself: a runner that a test starts holds it and records nothing.
   const shard = process.env.CBD_SHARD || undefined
   if (pattern === undefined && shard === undefined) return config
+  if (process.argv.some((arg) => /^--reporters(=|$)/.test(arg))) {
+    throw new Error(
+      'cbd: --reporters on the command line replaces the reporters in the config, and cbd\'s own ' +
+        'with them, which checks the run. List your reporters in the Jest config instead.',
+    )
+  }
   // The project's own reporters stay.
   const reporters = Array.isArray(config.reporters) ? config.reporters : ['default']
   const options = { guard: pattern !== undefined, ...(shard === undefined ? {} : { shard }) }

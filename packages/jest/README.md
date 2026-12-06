@@ -65,6 +65,8 @@ a selected row is the failure CBD does not accept. Titles are escaped and joined
   not see a file that two `projects` run, one of them under this environment.
 - A run that is narrowed without recording does not make that check.
 - `withCbd` also fails a selected run in which no test ran.
+- Both checks are a reporter, so `--reporters` on the command line is refused while recording or
+  narrowing. List your reporters in the config.
 - A spec file that fails to load, or a failing run under `--bail`, leaves its shard incomplete and
   `cbd build` refuses it. `test.concurrent` is refused while recording.
 - Test identity is the suite path plus the test name; same-named tests in different `describe` blocks

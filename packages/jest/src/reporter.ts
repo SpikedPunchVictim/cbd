@@ -9,7 +9,8 @@
  * `testNamePattern` filtered out as pending and exits 0, so a selection that matches no
  * test would pass having run nothing, which reads as "these tests passed".
  */
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { dirname, join, parse } from 'node:path'
 import { realpath, writeCutOffShard } from '@spikedpunch/cbd/adapter'
 import { shardPathFor } from './identity.js'
 
@@ -77,11 +78,21 @@ function unrecorded(base: string, results: RunResults): string[] {
   for (const { testFilePath } of results.testResults) {
     const file = realpath(testFilePath)
     const path = shardPathFor(base, file)
-    if (existsSync(path) && statSync(path).mtimeMs >= results.startTime - CLOCK_SLACK_MS) continue
+    if (recordedSince(path, results.startTime - CLOCK_SLACK_MS)) continue
     writeCutOffShard(path, process.env.CBD_COMMIT || 'unknown', [], { incomplete: true })
     missing.push(file)
   }
   return missing
+}
+
+/** A second recording at one path goes beside it, as `<name>.<pid>.ndjson`. */
+function recordedSince(path: string, since: number): boolean {
+  const folder = dirname(path)
+  if (!existsSync(folder)) return false
+  const stem = `${parse(path).name}.`
+  return readdirSync(folder).some(
+    (name) => name.startsWith(stem) && statSync(join(folder, name)).mtimeMs >= since,
+  )
 }
 
 export default CbdReporter

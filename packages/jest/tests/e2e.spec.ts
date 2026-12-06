@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { realpath } from '@spikedpunch/cbd/adapter'
@@ -271,6 +272,51 @@ test('a recording fails when a test file runs under another environment', () => 
   } finally {
     rmSync(foreign, { force: true })
     rmSync(skipped, { force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a second recording at the same CBD_SHARD is not taken for a missing one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-again-'))
+  try {
+    run(dir, join(dir, 'run.ndjson'))
+    // The second recording goes beside the first, whose files stay old.
+    const past = new Date(Date.now() - 60_000)
+    for (const shard of shardsIn(dir)) utimesSync(shard, past, past)
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'jest-e2e' }
+    delete env.CBD_SELECTION
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    const again = spawnSync(process.execPath, [jest, '--config', config, '--runInBand', 'b.test'], {
+      cwd: packageRoot,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(again.status, 0, again.stderr)
+    assert.doesNotMatch(again.stderr, /not recorded/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--reporters on the command line is refused, since it would remove the checks', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-reporters-'))
+  try {
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'jest-e2e' }
+    delete env.CBD_SELECTION
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    for (const flag of [['--reporters=default'], ['--reporters', 'default']]) {
+      const result = spawnSync(
+        process.execPath,
+        [jest, '--config', config, '--runInBand', 'b.test', ...flag],
+        { cwd: packageRoot, env, encoding: 'utf8' },
+      )
+      assert.notEqual(result.status, 0, result.stderr)
+      assert.match(result.stderr, /--reporters/)
+      assert.match(result.stderr, /in the Jest config/)
+    }
+  } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
