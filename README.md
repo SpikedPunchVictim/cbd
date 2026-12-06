@@ -331,7 +331,7 @@ services the suite drives (`CBD_SOCKET_DIR`). [Adapter README](packages/japa/REA
 | `stateDir` | Where shards and maps live. Default `.cbd`. |
 | `mapsDir` | Where per-commit maps live, instead of `<stateDir>/maps`. An absolute path (for example the git common directory) lets worktrees and review sandboxes share one set. It must not be the repository root or a parent of it. `CBD_MAPS_DIR` overrides it for one process; the environment wins over the file. |
 | `sharedState` | Globs of files whose state tests share; a selected test that touched one pulls in every test that touched it (reason `shared-state`). Opt-in. |
-| `emitCheck` | `{ "<glob>": { "tsconfig": "...", "typescript": "5.9.3" } }`: transpile a modified TypeScript file with the project's own pinned compiler, and skip module-scope escalation when the runtime output is unchanged. A version mismatch skips the check with a warning. |
+| `emitCheck` | `{ "<glob>": { "tsconfig": "...", "typescript": "5.9.3" } }`: transpile a modified TypeScript file with the project's own pinned compiler, and skip module-scope escalation when the runtime output is unchanged. A version mismatch skips the check with a warning. Only for tests that run TypeScript's own output: not Node's type stripping, tsx, esbuild or swc. |
 | `granularity` | `"test"` (default; one window per test) or `"group"` (one window per runner group, far fewer takes, over-selects within a group). japa and mocha's `auto` end groups; Jest, Vitest and `node:test` warn and record per test. `cbd collect` passes it as `CBD_GRANULARITY`. |
 | `fastRecording` | Off unless present. `{ "files": ["glob"], "slowerThanMs": 1000 }`, both optional. See [Faster recording of loop-heavy tests](#faster-recording-of-loop-heavy-tests). |
 

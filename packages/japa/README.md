@@ -149,8 +149,8 @@ cbd({
 
 ## Notes
 
-- Test identity is the suite path plus the test name (`outer > inner > adds`) and the file, so two
-  same-named tests in one file stay distinct.
+- Test identity is the bare test title (japa's `title.original`) and the file. Group and suite names
+  are not part of it. Same-named tests in one file are told apart only by the order they start in.
 - A statically skipped test opens no window.
 - Selection titles are bare japa titles; a fully qualified title matches nothing in japa's filter.
 

@@ -1001,7 +1001,10 @@ source functions, so the printed source of every enum, non-ambient namespace, st
 appended to the compared text: an edit in one is always "changed". A real source IIFE is a source
 function, so its body edit is the function rule's to catch (a changed function that ran at load
 selects its load observers). `emitCheck` compares `transpileModule` output, which matches a
-transpile-only runner exactly; with a type-checked emit (ts-node without `transpileOnly`, `tsc`) a
+transpile-only runner that uses TypeScript's own emit exactly. Node's built-in type stripping is
+not that, and neither is tsx, which is esbuild: `transpileModule` drops an import whose bindings are
+unused, while Node's type stripping keeps it and runs the module. Do not enable the check where tests
+run that way. With a type-checked emit (ts-node without `transpileOnly`, `tsc`) a
 const enum's members are inlined into importing files, so any changed `const enum` or
 `declare const enum` is "changed" by escalation.
 
