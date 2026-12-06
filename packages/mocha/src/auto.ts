@@ -117,6 +117,9 @@ if (shardPath !== undefined || selecting) {
   const originalRun = MochaClass.prototype.run
   const pattern = only === undefined ? undefined : selectionPattern(only)
   let adapter: InstalledAdapter | null = null
+  // The selection names the suite this process runs. A mocha a test of it starts
+  // is that test's fixture, and filtering it would skip what the test asserts.
+  let selected = false
   // Whether the recorded run is inside a test or a hook: a mocha started then is
   // that test's own fixture, and its work is recorded as the test's.
   let inTest = false
@@ -126,6 +129,8 @@ if (shardPath !== undefined || selecting) {
     this: Mocha,
     callback?: (failures: number) => void,
   ): Mocha.Runner {
+    const narrowed = !selected
+    selected = true
     // This process runs the tests, so a runner one of them starts must not inherit
     // the selection or the shard. Parallel workers are told the selection by
     // inheriting it, and each holds its own here.
@@ -135,7 +140,7 @@ if (shardPath !== undefined || selecting) {
     // `collect` computed the subset from the map; a second filter can only make
     // the run narrower than the set that was selected, which is the direction this
     // project refuses. Replacing it can only run more, which is safe.
-    if (pattern !== undefined) {
+    if (pattern !== undefined && narrowed) {
       // `--invert` is the exception: it would run the complement of the selection,
       // skipping every test collect chose, with no sign that it happened. Mocha has
       // no way to unset it, so the run stops instead of measuring the wrong set.
@@ -154,7 +159,7 @@ if (shardPath !== undefined || selecting) {
     // spawns its own mocha, and every parallel worker (a file with none of the
     // selected tests is normal there), inherits the selection and must not fail on it;
     // the marker is set before any of them exist.
-    const guard = pattern !== undefined && process.env[GUARD_ENV] === undefined
+    const guard = pattern !== undefined && narrowed && process.env[GUARD_ENV] === undefined
     if (guard) process.env[GUARD_ENV] = '1'
     let ran = 0
     const settle = (failures: number): number => {
@@ -169,7 +174,7 @@ if (shardPath !== undefined || selecting) {
     const counted = (runner: Mocha.Runner): Mocha.Runner => {
       // A whole file's titles are only known once it is loaded. mocha reads the
       // grep suite by suite, after this event.
-      if (whole.length > 0 && this.options.parallel !== true) {
+      if (narrowed && whole.length > 0 && this.options.parallel !== true) {
         runner.once('start', () => {
           const added: string[] = []
           runner.suite.eachTest((test) => {

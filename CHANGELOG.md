@@ -19,7 +19,8 @@ until a tag is pushed and the publish workflow runs.
   to cbd's reporter and cannot be detected; add the cbd reporter to the flags.
 - **Mocha: tests of a second Mocha instance were skipped.** A script that ran two instances in one
   process recorded only the first, and a narrowed run filtered the second's tests out: a **miss**.
-  Such a recording now fails. Run each instance in its own process, and record again.
+  Such a recording now fails. Run each instance in its own process, and record again. A mocha that
+  a test starts is that test's own, and a selection no longer filters it.
 - **A file read or directory listed outside `--root` was not recorded**, so changing it selected
   nothing: a **miss** in monorepo packages. Everything inside the repository that `include` allows
   now counts. Selection also missed a file read by a root hook above the root, and a new file in a

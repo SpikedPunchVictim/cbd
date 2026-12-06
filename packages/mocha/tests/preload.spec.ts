@@ -129,8 +129,14 @@ test('an inert process loads neither the core nor the mocha adapter', () => {
   }
 })
 
+function writeSelectionFile(dir: string, titles: string[]): string {
+  const path = join(dir, 'selection.json')
+  writeFileSync(path, JSON.stringify({ titles }))
+  return path
+}
+
 /** Runs `script` as a recording runner; answers the result and each shard's text. */
-function recordDriver(script: string) {
+function recordDriver(script: string, options: { selection?: string[]; record?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-mocha-second-'))
   const driver = join(dir, 'driver.mjs')
   writeFileSync(driver, `import { createRequire } from 'node:module'
@@ -147,7 +153,9 @@ ${script}
       cwd: PACKAGE_ROOT,
       env: {
         ...process.env,
-        CBD_SHARD: join(dir, 'run.ndjson'),
+        CBD_SHARD: options.record === false ? undefined : join(dir, 'run.ndjson'),
+        CBD_SELECTION:
+          options.selection === undefined ? undefined : writeSelectionFile(dir, options.selection),
         CBD_COMMIT: 'c0ffee',
         NODE_OPTIONS: `--import ${AUTO}`,
       },
@@ -175,4 +183,18 @@ test('a mocha that a test runs is that test\'s own business', () => {
   assert.equal(runner.status, 0, runner.stderr)
   assert.doesNotMatch(runner.stderr, /second Mocha instance/)
   assert.equal(shards.length, 1)
+})
+
+const INNER = "await run('outer', async () => { await run('inner', () => { process.stdout.write('INNER-RAN\\n') }) })"
+
+test('a selection narrows the suite, not the mocha a test of it starts', () => {
+  const { runner } = recordDriver(INNER, { selection: ['outer'] })
+  assert.equal(runner.status, 0, runner.stderr)
+  assert.match(runner.stdout, /INNER-RAN/)
+})
+
+test('a selection does not narrow the mocha a test starts when nothing is recorded', () => {
+  const { runner } = recordDriver(INNER, { selection: ['outer'], record: false })
+  assert.equal(runner.status, 0, runner.stderr)
+  assert.match(runner.stdout, /INNER-RAN/)
 })
