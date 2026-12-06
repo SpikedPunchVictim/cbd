@@ -71,6 +71,8 @@ to a file a test only read is missed. Most projects should use `/auto`.
 - Test identity is the full title (`describe > describe > test`) plus the file.
 - Statically skipped tests open no window.
 - Failed tests do not enter the map (their windows are not trusted as green).
+- A recording fails when a second Mocha instance runs in the same process, since only the first is
+  recorded. One that a test itself starts is fine.
 - `--parallel` runs tests in worker processes that are not recorded; the run warns. A selection that
   names whole test files runs everything under it.
 - A selection with `--invert` is refused, and a selected run in which no test ran fails.

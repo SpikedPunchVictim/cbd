@@ -117,6 +117,10 @@ if (shardPath !== undefined || selecting) {
   const originalRun = MochaClass.prototype.run
   const pattern = only === undefined ? undefined : selectionPattern(only)
   let adapter: InstalledAdapter | null = null
+  // Whether the recorded run is inside a test or a hook: a mocha started then is
+  // that test's own fixture, and its work is recorded as the test's.
+  let inTest = false
+  let inHook = false
 
   MochaClass.prototype.run = function (
     this: Mocha,
@@ -191,12 +195,20 @@ if (shardPath !== undefined || selecting) {
     }
 
     if (recorder === null || adapter !== null) {
-      // A second Mocha instance in the same process. VS Code's node runner builds
-      // exactly one — the extra instance the mocha CLI constructs when it is
-      // invoked *that* way is the reason to prefer `node test/unit/node/index.js`.
-      // Recording two instances into one shard would interleave their windows and
-      // lose the boundaries, so the first instance wins and the second runs
-      // unrecorded rather than corrupting the first.
+      // A second Mocha instance in the same process is not recorded: two in one
+      // shard would lose the window boundaries. Its tests would be missing from the
+      // map and still filtered by a later selection, so unless a test started it,
+      // the recording fails, and a shard with no end record stops the build.
+      if (recorder !== null && !inTest && !inHook) {
+        process.stderr.write(
+          'cbd: a second Mocha instance ran in this process. Only the first is recorded, and a ' +
+            'later narrowed run would skip the rest, so this recording fails. Run each Mocha ' +
+            'instance in its own process.\n',
+        )
+        core.writeCutOffShard(shardPath!, process.env.CBD_COMMIT || 'unknown', [], { incomplete: true })
+        process.exitCode = 1
+        return counted(originalRun.call(this, (failures: number) => callback?.(settle(failures) || 1)))
+      }
       return counted(originalRun.call(this, (failures: number) => callback?.(settle(failures))))
     }
 
@@ -219,6 +231,13 @@ if (shardPath !== undefined || selecting) {
       return callback?.(settle(failures))
     })
     counted(runner)
+    // Counted apart: a `beforeEach` ends inside its test.
+    runner.on('test', () => void (inTest = true))
+    runner.on('test end', () => void (inTest = false))
+    runner.on('hook', () => void (inHook = true))
+    runner.on('hook end', () => void (inHook = false))
+    // A failing hook may never end.
+    runner.on('end', () => void (inTest = inHook = false))
     // One window per suite, when the recording asked for group granularity. The
     // listener is inert in per-test mode (`groupEnd` is a no-op). A suite end is
     // asynchronous, so attaching after `run` returns still sees every one; a
