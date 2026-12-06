@@ -685,6 +685,47 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a file read outside any test window counts as read, so a dirty one is refused', () => {
+    // A hook that runs after the first test reads outside every window: no `reads`
+    // entry names the file, only its fingerprint does.
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      const data = join(root, 'data/flags.json')
+      const other = join(root, 'data/other.json')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('reads', () => {})\n")
+      repo.write('data/flags.json', '{"slow":false}\n')
+      repo.write('data/other.json', '{"a":1}\n')
+      const commit = repo.commit('base')
+      writeFileSync(data, '{"slow":true}\n')
+      writeFileSync(other, '{"a":2}\n')
+      const lines = shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [] }]).split('\n')
+      const end = lines.findIndex((line) => line.includes('"type":"end"'))
+      const stamp = (stamps: Record<string, string[]>): void => {
+        const text = [...lines]
+        text.splice(end, 0, JSON.stringify({ type: 'readStamps', stamps }))
+        writeShard(root, 'run.ndjson', text.join('\n'))
+      }
+      const cbd = createCbd({ root })
+
+      // Counter-check: an edited file no test read leaves a dirty map, not a refusal.
+      stamp({})
+      cbd.build({ full: true })
+      assert.equal(loadMap(root, commit).map.dirty, true)
+
+      // The fingerprint matches the bytes now: only the read itself can refuse.
+      stamp({ [data]: [createHash('sha1').update('{"slow":true}\n').digest('hex')] })
+      assert.throws(
+        () => cbd.build({ full: true }),
+        (error: unknown) => error instanceof DirtyRecordingError && /data\/flags\.json/.test(error.message),
+      )
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('a read that changed while the tests ran and was restored is refused', () => {
     const repo = tempRepo()
     try {
@@ -698,7 +739,7 @@ test.group('createCbd', () => {
       const commit = repo.commit('base')
       writeFileSync(scratch, 'x\n')
       const sha = (text: string): string => createHash('sha1').update(text).digest('hex')
-      const record = (stamps: Record<string, string>): void => {
+      const record = (stamps: Record<string, string[]>): void => {
         const lines = shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [data, scratch] }]).split('\n')
         const end = lines.findIndex((line) => line.includes('"type":"end"'))
         lines.splice(end, 0, JSON.stringify({ type: 'readStamps', stamps }))
@@ -707,16 +748,20 @@ test.group('createCbd', () => {
       const cbd = createCbd({ root })
 
       // Same bytes as at the first read: builds. An ignored scratch file may change freely.
-      record({ [data]: sha('{"slow":false}\n'), [scratch]: sha('before\n') })
+      record({ [data]: [sha('{"slow":false}\n')], [scratch]: [sha('before\n')] })
       cbd.build({ full: true })
 
       // The test saw other bytes than the commit holds, and the tree was put back.
-      record({ [data]: sha('{"slow":true}\n') })
+      record({ [data]: [sha('{"slow":true}\n')] })
       assert.throws(
         () => cbd.build({ full: true }),
         (error: unknown) =>
           error instanceof DirtyRecordingError && /data\/flags\.json changed while the tests ran/.test(error.message),
       )
+
+      // A later read of the same file saw the commit's bytes again: the earlier answer still counts.
+      record({ [data]: [sha('{"slow":true}\n'), sha('{"slow":false}\n')] })
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
     } finally {
       repo.cleanup()
     }

@@ -280,7 +280,7 @@ test('the module loader reading code is not a dependency; imported data is', asy
   }
 })
 
-test('fingerprints a file the first time it is read, and keeps that first answer', () => {
+test('fingerprints a file each time it holds other bytes than at the last read', () => {
   const tree = makeTree()
   try {
     const stamps: Array<[string, string]> = []
@@ -291,12 +291,18 @@ test('fingerprints a file the first time it is read, and keeps that first answer
     })
     try {
       esmReadFileSync(tree.file)
+      esmReadFileSync(tree.file)
       writeFileSync(tree.file, 'two\n')
       esmReadFileSync(tree.file)
     } finally {
       stop()
     }
-    assert.deepEqual(stamps, [[tree.file, createHash('sha1').update('one\n').digest('hex')]])
+    // An unchanged file is hashed once; an edit between reads is a second answer.
+    const sha = (text: string): string => createHash('sha1').update(text).digest('hex')
+    assert.deepEqual(stamps, [
+      [tree.file, sha('one\n')],
+      [tree.file, sha('two\n')],
+    ])
   } finally {
     tree.cleanup()
   }

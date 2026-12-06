@@ -374,7 +374,7 @@ export interface ShardDeclared {
  */
 export interface ShardReadStamps {
   type: 'readStamps'
-  stamps: Record<string, string>
+  stamps: Record<string, string[]>
 }
 
 export type ShardRecord =

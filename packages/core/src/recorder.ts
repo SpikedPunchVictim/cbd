@@ -687,7 +687,7 @@ export class Recorder {
   } | null = null
   /** Reads noted while a test window is open; cleared at each boundary. */
   #reads = new Set<string>()
-  #stamps = new Map<string, string>()
+  #stamps = new Map<string, Set<string>>()
   #dirReads = new Set<string>()
   /** Invisible dependencies the open test declared, by reason. */
   #opaque = new Set<string>()
@@ -1204,7 +1204,9 @@ export class Recorder {
 
   /** Keep what a file held the first time it was read; the shard carries it to the build. */
   noteStamp(path: string, sha1: string): void {
-    if (!this.#stamps.has(path)) this.#stamps.set(path, sha1)
+    const hashes = this.#stamps.get(path) ?? new Set<string>()
+    hashes.add(sha1)
+    this.#stamps.set(path, hashes)
   }
 
   /** Note a directory listing made while a test window is open. */
@@ -1293,7 +1295,16 @@ export class Recorder {
         const stamped: ShardRecord[] =
           this.#stamps.size === 0
             ? []
-            : [{ type: 'readStamps', stamps: Object.fromEntries([...this.#stamps].sort(([a], [b]) => (a < b ? -1 : 1))) }]
+            : [
+                {
+                  type: 'readStamps',
+                  stamps: Object.fromEntries(
+                    [...this.#stamps]
+                      .sort(([a], [b]) => (a < b ? -1 : 1))
+                      .map(([path, hashes]) => [path, [...hashes].sort()]),
+                  ),
+                },
+              ]
         if (missing.length === 0 && failed === 0) return [...stamped, end]
         const health: ShardHealth = {
           type: 'health',

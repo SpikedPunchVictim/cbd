@@ -787,10 +787,10 @@ function changedReads(top: string, shards: ShardInput[]): string[] {
   for (const input of shards) {
     for (const record of input.records) {
       if (record.type !== 'readStamps') continue
-      for (const [path, hash] of Object.entries(record.stamps)) {
+      for (const [path, found] of Object.entries(record.stamps)) {
         if (!inside(path, top)) continue
         const hashes = seen.get(path) ?? new Set<string>()
-        hashes.add(hash)
+        for (const hash of found) hashes.add(hash)
         seen.set(path, hashes)
       }
     }
@@ -1314,6 +1314,9 @@ export function createCbd(configured: CbdConfig): Cbd {
       // the source its source map or a projection names.
       const listed = new Set<string>()
       for (const record of inputs.flatMap((input) => input.records)) {
+        // A read outside every test window (a hook after the first test) is in no
+        // `reads`, only in the fingerprints, and it can choose what a test runs.
+        if (record.type === 'readStamps') for (const path of Object.keys(record.stamps)) executed.add(path)
         if ('reads' in record) for (const path of record.reads ?? []) executed.add(path)
         if ('dirReads' in record) for (const path of record.dirReads ?? []) listed.add(path)
       }

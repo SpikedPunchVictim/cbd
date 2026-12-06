@@ -172,6 +172,30 @@ test('reads noted in a window belong to that test; reads outside are dropped', (
   }
 })
 
+test('every fingerprint of a file read, in or out of a window, reaches the shard', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({
+      source: scriptedSource([payload(tree.url, {}), payload(tree.url, {})]),
+      sink,
+      commit: 'c0ffee',
+    })
+    recorder.runStart()
+    recorder.testStart('one', null)
+    recorder.noteStamp('/data.json', 'aaa')
+    recorder.testEnd('one', 'passed')
+    // A hook between tests reads another version, and the same bytes twice.
+    recorder.noteStamp('/data.json', 'bbb')
+    recorder.noteStamp('/data.json', 'bbb')
+    recorder.runEnd()
+    const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
+    assert.deepEqual(stamps?.type === 'readStamps' ? stamps.stamps : null, { '/data.json': ['aaa', 'bbb'] })
+  } finally {
+    tree.cleanup()
+  }
+})
+
 test('reads during a spec scope are recorded as a loadReads record', () => {
   const tree = makeTree()
   try {

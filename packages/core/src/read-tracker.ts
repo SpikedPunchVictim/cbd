@@ -40,9 +40,10 @@ export interface ReadSink {
   noteRead(path: string): void
   noteReadDir(path: string): void
   /**
-   * What a file held the first time this sink's tracker saw it read, as a SHA-1 of
-   * its bytes. A build compares it with the file it finds afterwards: a file edited
-   * while the tests ran and put back leaves a clean tree and no other trace.
+   * What a file held when this sink's tracker saw it read, as a SHA-1 of its bytes,
+   * once for each change of bytes between reads. A build compares them with the
+   * file it finds afterwards: a file edited while the tests ran and put back leaves
+   * a clean tree and no other trace.
    */
   noteStamp?(path: string, sha1: string): void
 }
@@ -54,8 +55,8 @@ type Target = Record<string, unknown>
 
 interface Installed {
   sink: ReadSink
-  /** Paths already fingerprinted for this sink: the first read is the one that counts. */
-  stamped: Set<string>
+  /** The file's size and mtime when last fingerprinted for this sink: unchanged, it is not hashed again. */
+  stamped: Map<string, string>
 }
 
 const stack: Installed[] = []
@@ -64,16 +65,20 @@ const stack: Installed[] = []
 const STAMP_LIMIT = 8 * 1024 * 1024
 
 /**
- * The SHA-1 of what `path` holds now, or `undefined` for a directory, a file too
- * large to be worth it, and one that is missing or unreadable (an existence check).
+ * The SHA-1 of what `path` holds now, with the size and mtime that identify those
+ * bytes, or `undefined` for a directory, a file too large to be worth it, and one
+ * that is missing or unreadable (an existence check). A hash is taken only when
+ * `known` is not the file's current identity.
  */
-function stampOf(path: string): string | undefined {
+function stampOf(path: string, known: string | undefined): { identity: string; sha1?: string } | undefined {
   if (path.split(sep).includes('node_modules')) return undefined
   suppressed += 1
   try {
     const stat = fs.statSync(path)
     if (!stat.isFile() || stat.size > STAMP_LIMIT) return undefined
-    return createHash('sha1').update(fs.readFileSync(path)).digest('hex')
+    const identity = `${stat.size}:${stat.mtimeMs}:${stat.ino}`
+    if (identity === known) return { identity }
+    return { identity, sha1: createHash('sha1').update(fs.readFileSync(path)).digest('hex') }
   } catch {
     return undefined
   } finally {
@@ -172,10 +177,12 @@ function note(kind: Kind, value: unknown): void {
   try {
     if (kind === 'dir' || kind === 'source') sink.noteReadDir(path)
     if (kind !== 'dir') sink.noteRead(path)
-    if ((kind === 'file' || kind === 'source') && sink.noteStamp !== undefined && !installed.stamped.has(path)) {
-      installed.stamped.add(path)
-      const sha1 = stampOf(path)
-      if (sha1 !== undefined) sink.noteStamp(path, sha1)
+    if ((kind === 'file' || kind === 'source') && sink.noteStamp !== undefined) {
+      const stamp = stampOf(path, installed.stamped.get(path))
+      if (stamp !== undefined) {
+        installed.stamped.set(path, stamp.identity)
+        if (stamp.sha1 !== undefined) sink.noteStamp(path, stamp.sha1)
+      }
     }
   } catch {
     // A tracker never breaks the read it is observing.
@@ -298,7 +305,7 @@ function patch(): Array<{ target: Target; name: string; original: AnyFn }> {
  * Patching is process-wide and is restored when the last sink is removed.
  */
 export function installReadTracking(sink: ReadSink): () => void {
-  const entry: Installed = { sink, stamped: new Set() }
+  const entry: Installed = { sink, stamped: new Map() }
   if (stack.length === 0) {
     saved = patch()
     syncBuiltinESMExports()
