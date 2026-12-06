@@ -196,6 +196,30 @@ test('every fingerprint of a file read, in or out of a window, reaches the shard
   }
 })
 
+test('a second run on the same recorder does not carry the first run\'s fingerprints', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({
+      source: scriptedSource([payload(tree.url, {}), payload(tree.url, {})]),
+      sink,
+      commit: 'c0ffee',
+    })
+    recorder.runStart()
+    recorder.testStart('one', null)
+    recorder.noteStamp('/first.json', 'aaa')
+    recorder.testEnd('one', 'passed')
+    recorder.runEnd()
+    recorder.runStart()
+    recorder.testStart('two', null)
+    recorder.testEnd('two', 'passed')
+    recorder.runEnd()
+    assert.equal(parseShard(sink.text).some((record) => record.type === 'readStamps'), false)
+  } finally {
+    tree.cleanup()
+  }
+})
+
 test('reads during a spec scope are recorded as a loadReads record', () => {
   const tree = makeTree()
   try {

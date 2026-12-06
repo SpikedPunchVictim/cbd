@@ -653,6 +653,29 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a symlink reached through another link counts as the file at the end of the chain', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('uses impl', () => {})\n")
+      repo.write('lib/impl-a.js', 'exports.f = function f() {\n  return 1\n}\n')
+      repo.write('lib/impl-b.js', 'exports.f = function f() {\n  return 2\n}\n')
+      symlinkSync('impl-a.js', join(root, 'lib/alias.js'))
+      symlinkSync('alias.js', join(root, 'lib/impl.js'))
+      const commit = repo.commit('base')
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses impl', file: spec, touches: [ref(join(root, 'lib/impl-a.js'), 'f@0', 1, 3)] },
+      ]))
+      rmSync(join(root, 'lib/impl.js'))
+      symlinkSync('impl-b.js', join(root, 'lib/impl.js'))
+      assert.throws(() => createCbd({ root }).build({ full: true }), DirtyRecordingError)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('a directory symlink retargeted since the commit counts as the files that ran under it', () => {
     const repo = tempRepo()
     try {

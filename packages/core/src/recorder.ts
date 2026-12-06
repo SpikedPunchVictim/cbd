@@ -845,6 +845,7 @@ export class Recorder {
     this.#reads.clear()
     this.#dirReads.clear()
     this.#opaque.clear()
+    this.#stamps.clear()
     this.#env.clear()
     this.#releaseSink?.()
     this.#releaseSink = null

@@ -18,7 +18,15 @@
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { realpath } from './paths.js'
 import { gitRelative } from './paths.js'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -702,6 +710,16 @@ export function dirtyFiles(root: string, stateDir: string, mapsDir: string | und
  * against the working tree, which lists a changed link whatever its mode did.
  */
 function symlinkTargets(top: string, commit: string): Map<string, string[]> {
+  // A target that is itself a link stands for what it points to now, and a run is
+  // recorded under that.
+  const chainOf = (target: string): string[] => {
+    try {
+      const real = realpathSync(target)
+      return real === target ? [target] : [target, real]
+    } catch {
+      return [target]
+    }
+  }
   const found = new Map<string, string[]>()
   const raw = git(top, ['diff', '--raw', '--no-renames', '-z', commit, '--'])
   const fields = raw.split('\0')
@@ -711,14 +729,14 @@ function symlinkTargets(top: string, commit: string): Map<string, string[]> {
     const targets: string[] = []
     if (oldMode === '120000' && oldSha !== undefined) {
       try {
-        targets.push(resolve(dirname(path), git(top, ['cat-file', 'blob', oldSha])))
+        targets.push(...chainOf(resolve(dirname(path), git(top, ['cat-file', 'blob', oldSha]))))
       } catch {
         // A link whose old target cannot be read counts as unchanged.
       }
     }
     if (newMode === '120000') {
       try {
-        targets.push(resolve(dirname(path), readlinkSync(path)))
+        targets.push(...chainOf(resolve(dirname(path), readlinkSync(path))))
       } catch {
         // Gone since the diff; the old target above still counts.
       }
@@ -805,7 +823,7 @@ function changedReads(top: string, shards: ShardInput[]): string[] {
   try {
     answers = execFileSync('git', ['cat-file', '--batch-check'], {
       cwd: top,
-      input: `${asked.map((path) => `:${relative(top, path)}`).join('\n')}\n`,
+      input: `${asked.map((path) => `:${relative(top, path).split(sep).join('/')}`).join('\n')}\n`,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     }).split('\n')
