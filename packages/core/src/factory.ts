@@ -1324,18 +1324,31 @@ export function createCbd(configured: CbdConfig): Cbd {
       for (const path of known.evidence) executed.add(path)
       for (const dir of known.dirs) listed.add(dir)
       const links = symlinkTargets(top, commit)
-      const listedDirs = [...listed]
-      const reached = (path: string): boolean =>
-        executed.has(path) || listedDirs.some((dir) => inside(path, dir))
+      // Every directory above something that ran, so "did anything run under this
+      // directory" is one lookup however many files ran.
+      const ranUnder = new Set<string>()
+      for (const path of executed) {
+        for (let dir = dirname(path); !ranUnder.has(dir); dir = dirname(dir)) {
+          ranUnder.add(dir)
+          if (dirname(dir) === dir) break
+        }
+      }
+      const reached = (path: string): boolean => {
+        if (executed.has(path)) return true
+        for (let dir = path; ; dir = dirname(dir)) {
+          if (listed.has(dir)) return true
+          if (dirname(dir) === dir) return false
+        }
+      }
       const dependedOn = (file: string): boolean =>
         reached(file) ||
         // Node reads a package.json itself, so no read names it; it steers every
         // file beside or below it.
-        (isResolutionFile(file) && [...executed].some((path) => inside(path, dirname(file)))) ||
-        // A link stands for the file it points to, then and now.
-        (links.get(file) ?? []).some(reached) ||
+        (isResolutionFile(file) && ranUnder.has(dirname(file))) ||
+        // A link stands for the file or the directory it points to, then and now.
+        (links.get(file) ?? []).some((target) => reached(target) || ranUnder.has(target)) ||
         // A submodule with edits shows as the directory, not the file inside it.
-        [...executed].some((path) => path !== file && inside(path, file))
+        ranUnder.has(file)
       const dirtied = uncommitted.filter((file) => inside(file, root) || dependedOn(file))
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied

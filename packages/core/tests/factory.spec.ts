@@ -653,6 +653,39 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a directory symlink retargeted since the commit counts as the files that ran under it', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('uses lib', () => {})\n")
+      repo.write('src/x.js', 'exports.f = function f() {\n  return 1\n}\n')
+      repo.write('src2/x.js', 'exports.f = function f() {\n  return 2\n}\n')
+      repo.write('other/y.js', 'exports.g = function g() {\n  return 3\n}\n')
+      symlinkSync('src', join(root, 'lib'))
+      const commit = repo.commit('base')
+      // Required as ../lib/x.js, the test is recorded under the real path.
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses lib', file: spec, touches: [ref(join(root, 'src/x.js'), 'f@0', 1, 3)] },
+      ]))
+      const cbd = createCbd({ root })
+
+      rmSync(join(root, 'lib'))
+      symlinkSync('src2', join(root, 'lib'))
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
+
+      // Counter-check: a link nothing that ran sits under is only a dirty tree.
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses lib', file: spec, touches: [ref(join(root, 'other/y.js'), 'g@0', 1, 3)] },
+      ]))
+      cbd.build({ full: true })
+      assert.equal(loadMap(root, commit).map.dirty, true)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('code a test ran from a git submodule is marked as a change no diff reports', () => {
     const origin = tempRepo()
     const repo = tempRepo()
