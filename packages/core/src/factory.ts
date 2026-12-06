@@ -1531,15 +1531,8 @@ export function createCbd(configured: CbdConfig): Cbd {
         delete out.unfinished
         if (unfinished.length > 0) out.unfinished = unfinished
       }
-      if (config.requireClean === true && out.dirty === true) {
-        const named = (out.dirtyFiles ?? []).map((file) => relative(root, file))
-        throw new Error(
-          'cbd: requireClean is set and this map would describe uncommitted changes' +
-            (named.length === 0 ? '' : `: ${named.slice(0, 10).join(', ')}`) +
-            (named.length > 10 ? ` and ${String(named.length - 10)} more` : '') +
-            '. Commit or stash, record again, and build.',
-        )
-      }
+      // Before requireClean: an edit the run depended on leaves shards that can never
+      // build, and the caller removes them for this error and not for the other.
       if (depended.length > 0) {
         // A file that is clean now counts only because a run noted it at its start; say
         // which note, or "commit or revert" cannot help.
@@ -1567,6 +1560,15 @@ export function createCbd(configured: CbdConfig): Cbd {
             'Commit or revert them, or ignore them in git if a test writes them, then record again.' +
             staleNotes,
           depended,
+        )
+      }
+      if (config.requireClean === true && out.dirty === true) {
+        const named = (out.dirtyFiles ?? []).map((file) => relative(root, file))
+        throw new Error(
+          'cbd: requireClean is set and this map would describe uncommitted changes' +
+            (named.length === 0 ? '' : `: ${named.slice(0, 10).join(', ')}`) +
+            (named.length > 10 ? ` and ${String(named.length - 10)} more` : '') +
+            '. Commit or stash, record again, and build.',
         )
       }
       const saved = saveMap(root, out, stateDir, mapsDir)

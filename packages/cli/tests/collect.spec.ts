@@ -415,6 +415,23 @@ test.group('cbd collect', () => {
     }
   })
 
+  test('requireClean does not keep the shards of a run refused over an edited file', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      writeFileSync(join(root, 'cbd.config.json'), '{ "requireClean": true }')
+      const refused = invoke(root, 'collect', '--no-select', '--', process.execPath, runner, join(root, 'log.ndjson'), a, spec)
+      assert.match(refused.err.join('\n'), /This run's shards were removed/)
+      assert.deepEqual(
+        readdirSync(join(root, '.cbd', 'shards')).filter((name) => name.startsWith('collect-')),
+        [],
+      )
+    } finally {
+      cleanup()
+    }
+  })
+
   test('build names the shards of another commit that it left out', () => {
     const { root, a, spec, cleanup } = prepared()
     try {
@@ -1044,7 +1061,7 @@ test.group('cbd begin, run, finish', () => {
       assert.equal(run(), EXIT.ok)
       const dirty = invoke(root, 'finish')
       assert.equal(dirty.code, EXIT.error)
-      assert.match(dirty.err.join('\n'), /uncommitted changes: src[\\/]a\.ts/)
+      assert.match(dirty.err.join('\n'), /no map built.*src[\\/]a\.ts/)
 
       repo.commit('moved')
       const moved = invoke(root, 'finish')
