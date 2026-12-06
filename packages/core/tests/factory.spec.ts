@@ -564,6 +564,21 @@ test.group('createCbd', () => {
     }
   })
 
+  test('building for a commit the repository does not have says so', () => {
+    const { repo, spec, cleanup } = prepared()
+    try {
+      const unknown = '0'.repeat(40)
+      const shard = writeShard(repo.root, 'run.ndjson', shardText(unknown, [{ title: 'adds', file: spec, touches: [] }]))
+
+      assert.throws(
+        () => createCbd({ root: repo.root }).build({ commit: unknown, shards: [shard] }),
+        /^Error: cbd: commit 0{7} is not in this repository/,
+      )
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a file edited when the run started still counts after it is reverted', () => {
     const repo = tempRepo()
     try {

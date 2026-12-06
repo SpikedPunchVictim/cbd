@@ -729,7 +729,14 @@ function dirtyAtStart(shards: string[]): string[] {
 
 /** The files that differ between `commit` and HEAD, absolute. */
 function committedSince(top: string, commit: string): string[] {
-  const out = git(top, ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD', '--'])
+  let out: string
+  try {
+    out = git(top, ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD', '--'])
+  } catch {
+    throw new Error(
+      `cbd: commit ${commit.slice(0, 7)} is not in this repository, so the map cannot be built for it`,
+    )
+  }
   return out.split('\0').flatMap((path) => (path === '' ? [] : [resolve(top, path)]))
 }
 
