@@ -764,10 +764,17 @@ export function writeStartSnapshot(
 ): void {
   const stem = basename(shard, extname(shard))
   mkdirSync(dirname(shard), { recursive: true })
-  writeFileSync(
-    join(dirname(shard), `${stem}${START_SUFFIX}`),
-    JSON.stringify({ dirty: dirtyFiles(root, stateDir, mapsDir) }),
-  )
+  const note = join(dirname(shard), `${stem}${START_SUFFIX}`)
+  // A run that reuses a name may leave the earlier run's shards beside its own, and
+  // they began dirty even if this one did not: keep what the note already says.
+  let earlier: string[] = []
+  try {
+    earlier = (JSON.parse(readFileSync(note, 'utf8')) as { dirty: string[] }).dirty
+  } catch {
+    // No earlier note, or one the build will name when it reads it.
+  }
+  const dirty = [...new Set([...earlier, ...dirtyFiles(root, stateDir, mapsDir)])].sort()
+  writeFileSync(note, JSON.stringify({ dirty }))
 }
 
 /** The files that were dirty when the runs that wrote `shards` started, and the note that says so. */

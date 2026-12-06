@@ -933,6 +933,28 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a later run under the same shard name does not forget what the earlier one started dirty', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      const data = join(root, 'data/limits.json')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('reads', () => {})\n")
+      repo.write('data/limits.json', '{"limit": 5}\n')
+      const commit = repo.commit('base')
+      const shard = writeShard(root, 'run.ndjson', shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [data] }]))
+      repo.write('data/limits.json', '{"limit": 6}\n')
+      writeStartSnapshot(root, '.cbd', undefined, shard)
+      repo.git(['checkout', '--', 'data/limits.json'])
+      // The second run starts clean and reuses the name; the first run's shards are still there.
+      writeStartSnapshot(root, '.cbd', undefined, shard)
+      assert.throws(() => createCbd({ root }).build({ full: true }), DirtyRecordingError)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('a recording over uncommitted edits to code the tests ran builds no map', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
