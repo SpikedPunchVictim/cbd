@@ -674,6 +674,15 @@ export function dirtyFiles(root: string, stateDir: string, mapsDir: string | und
   }
 }
 
+/** The repository's top directory, or `root` outside a repository. */
+function repoTop(root: string): string {
+  try {
+    return resolve(git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''))
+  } catch {
+    return root
+  }
+}
+
 /**
  * Mark the tests that ran code no diff can report a change to, and return those
  * files: ones git ignores (a copy of the source with no relocation rule,
@@ -1045,6 +1054,7 @@ export function createCbd(configured: CbdConfig): Cbd {
       }
 
       const uncommitted = dirtyFiles(root, stateDir, mapsDir)
+      const top = repoTop(root)
       let variance: LinkVariance | undefined
       const map = buildMap(inputs, {
         commit,
@@ -1055,14 +1065,12 @@ export function createCbd(configured: CbdConfig): Cbd {
         mayBeGone: (path) => gitIgnores(root, path),
         scan: options.scan ?? scanFromEnv(),
         // Reads are dependencies only when a change to them is in this project's
-        // question. A shard records every file the process touched — dependencies
-        // under node_modules, files above a nested root — and none of those can
-        // reach the test through a selection diff, which is scoped by root and
-        // include. `node_modules` is dropped again inside the build.
-        keepRead: (path) => inside(path, root) && (config.select?.include?.(path) ?? true),
-        // A directory never matches a file glob; keep the ones under the root so
-        // a change under a listed directory still reaches its lister.
-        keepDir: (path) => inside(path, root),
+        // question. The selection diff covers the repository, so a file or listing
+        // above a nested root counts; `include` still narrows files. `node_modules`
+        // is dropped inside the build.
+        keepRead: (path) => inside(path, top) && (config.select?.include?.(path) ?? true),
+        // A directory never matches a file glob, so only the repository bounds it.
+        keepDir: (path) => inside(path, top),
       })
       const unseenCode = markUnseenCode(root, stateDir, map)
       // Only a partial build accepts a shard with no end record.
@@ -1079,8 +1087,8 @@ export function createCbd(configured: CbdConfig): Cbd {
         ...map.load.map((entry) => entry[0]),
         ...map.tests.flatMap((entry) => entry.file ?? []),
       ])
-      // Read counts as much as run. Taken from the shards: the map drops what is
-      // outside the root.
+      // Read counts as much as run. Taken from the shards, which also hold what
+      // `include` leaves out of the map.
       const listed = new Set<string>()
       for (const record of inputs.flatMap((input) => input.records)) {
         if ('reads' in record) for (const path of record.reads ?? []) executed.add(path)

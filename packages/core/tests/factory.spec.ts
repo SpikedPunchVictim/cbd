@@ -492,6 +492,38 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a change to a file or directory a test read outside the root selects it', () => {
+    const repo = tempRepo()
+    try {
+      const top = realpath(repo.root)
+      const root = join(top, 'pkg')
+      const spec = join(root, 'tests/a.spec.ts')
+      const data = join(top, 'testdata/limits.json')
+      const folder = join(top, 'fixtures')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('pkg/tests/a.spec.ts', "test('reads', () => {})\ntest('lists', () => {})\n")
+      repo.write('testdata/limits.json', '{"limit": 5}\n')
+      repo.write('fixtures/one.txt', 'one\n')
+      repo.write('unrelated/notes.txt', 'notes\n')
+      const commit = repo.commit('base')
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'reads', file: spec, touches: [], reads: [data] },
+        { title: 'lists', file: spec, touches: [], dirReads: [folder] },
+      ]))
+      const cbd = createCbd({ root })
+      cbd.build()
+      const selected = (): string[] => cbd.select().selected.map((test) => test.title).sort()
+      repo.write('unrelated/notes.txt', 'changed\n')
+      assert.deepEqual(selected(), [])
+      repo.write('testdata/limits.json', '{"limit": 6}\n')
+      assert.deepEqual(selected(), ['reads'])
+      repo.write('fixtures/two.txt', 'two\n')
+      assert.deepEqual(selected(), ['lists', 'reads'])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('an incremental build owes a declared test that no map has a result for', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

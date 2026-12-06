@@ -20,6 +20,9 @@ until a tag is pushed and the publish workflow runs.
 - **Mocha: tests of a second Mocha instance were skipped.** A script that ran two instances in one
   process recorded only the first, and a narrowed run filtered the second's tests out: a **miss**.
   Such a recording now fails. Run each instance in its own process, and record again.
+- **A file read or directory listed outside `--root` was not recorded**, so changing it selected
+  nothing: a **miss** in monorepo packages. Everything inside the repository now counts. Record
+  again.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `cbd run` stops when another `begin` or `update` replaced its session while the command ran.
