@@ -718,6 +718,42 @@ test.group('createCbd', () => {
     }
   })
 
+  for (const [name, dir, register] of [
+    ['a submodule whose path holds a space', 'my lib', 'submodule'],
+    ['a nested repository added as a gitlink with no .gitmodules', 'emb', 'gitlink'],
+  ] as const) {
+    test(`code run from ${name} is marked, not a crash`, () => {
+      const origin = tempRepo()
+      const repo = tempRepo()
+      try {
+        origin.write('x.js', 'exports.f = function f() {\n  return 1\n}\n')
+        origin.commit('nested')
+        const root = realpath(repo.root)
+        const spec = join(root, 'tests/a.spec.ts')
+        repo.write('.gitignore', '.cbd/\n')
+        repo.write('tests/a.spec.ts', "test('uses it', () => {})\n")
+        repo.commit('base')
+        if (register === 'submodule') {
+          repo.git(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', realpath(origin.root), dir])
+        } else {
+          repo.git(['clone', '-q', realpath(origin.root), dir])
+          repo.git(['add', dir])
+        }
+        const commit = repo.commit('add it')
+        writeShard(root, 'run.ndjson', shardText(commit, [
+          { title: 'uses it', file: spec, touches: [ref(join(root, dir, 'x.js'), 'f@0', 1, 3)] },
+        ]))
+        createCbd({ root }).build({ full: true })
+        assert.ok(
+          Object.keys(loadMap(root, commit).map.opaque ?? {}).some((key) => /which is in a git submodule/.test(key)),
+        )
+      } finally {
+        repo.cleanup()
+        origin.cleanup()
+      }
+    })
+  }
+
   test('a file read outside any test window counts as read, so a dirty one is refused', () => {
     // A hook that runs after the first test reads outside every window: no `reads`
     // entry names the file, only its fingerprint does.

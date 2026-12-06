@@ -847,20 +847,19 @@ function repoTop(root: string): string {
   }
 }
 
-/** The submodule directories of the repository at `top`, absolute. */
+/**
+ * The directories of the repository at `top` that hold another repository,
+ * absolute: its submodules, and any nested repository added without a
+ * `.gitmodules` entry. Both are a gitlink (mode 160000) in the index, which
+ * also answers for a path with a space or a line break.
+ */
 function submodulePaths(top: string): string[] {
-  if (!existsSync(join(top, '.gitmodules'))) return []
-  try {
-    return git(top, ['config', '-f', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'])
-      .split('\n')
-      .flatMap((line) => {
-        const path = line.slice(line.indexOf(' ') + 1).trim()
-        return path === '' || !line.includes(' ') ? [] : [resolve(top, path)]
-      })
-  } catch {
-    // No `path` entry matched: no submodule.
-    return []
-  }
+  return git(top, ['ls-files', '--stage', '-z'])
+    .split('\0')
+    .flatMap((entry) => {
+      const tab = entry.indexOf('\t')
+      return tab > 0 && entry.startsWith('160000 ') ? [resolve(top, entry.slice(tab + 1))] : []
+    })
 }
 
 /**
