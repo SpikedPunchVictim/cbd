@@ -49,6 +49,11 @@ export interface ReadSink {
    * on are its own doing, so they are not fingerprinted, but the path was read.
    */
   noteStamp?(path: string, sha1: string | undefined): void
+  /**
+   * Changes when the sink starts over (a new run), so the tracker forgets which files
+   * it already fingerprinted for it and fingerprints them again.
+   */
+  readonly stampEpoch?: number
 }
 
 /** `source` is a copy origin: a file or, for a recursive `cp`, a directory tree. */
@@ -62,6 +67,8 @@ interface Installed {
   stamped: Map<string, string>
   /** Paths this process has written: a test's own edits are not an outside change. */
   written: Set<string>
+  /** The sink's `stampEpoch` when `stamped` and `written` were filled. */
+  epoch: number | undefined
 }
 
 const stack: Installed[] = []
@@ -206,7 +213,16 @@ function noteWrite(value: unknown): void {
   const path = pathOf(value)
   const installed = stack[stack.length - 1]
   if (path === undefined || installed === undefined) return
+  startOver(installed)
   installed.written.add(path)
+}
+
+/** Forget what was fingerprinted or written for a sink that has started a new run. */
+function startOver(installed: Installed): void {
+  if (installed.epoch === installed.sink.stampEpoch) return
+  installed.epoch = installed.sink.stampEpoch
+  installed.stamped.clear()
+  installed.written.clear()
 }
 
 function note(kind: Kind, value: unknown): void {
@@ -219,6 +235,7 @@ function note(kind: Kind, value: unknown): void {
     if (kind === 'dir' || kind === 'source') sink.noteReadDir(path)
     if (kind !== 'dir') sink.noteRead(path)
     if ((kind === 'file' || kind === 'source') && sink.noteStamp !== undefined) {
+      startOver(installed)
       if (installed.written.has(path)) {
         if (installed.stamped.get(path) !== OWN_WRITE) {
           installed.stamped.set(path, OWN_WRITE)
@@ -380,7 +397,7 @@ function patch(): Array<{ target: Target; name: string; original: AnyFn }> {
  * Patching is process-wide and is restored when the last sink is removed.
  */
 export function installReadTracking(sink: ReadSink): () => void {
-  const entry: Installed = { sink, stamped: new Map(), written: new Set() }
+  const entry: Installed = { sink, stamped: new Map(), written: new Set(), epoch: sink.stampEpoch }
   if (stack.length === 0) {
     saved = patch()
     syncBuiltinESMExports()

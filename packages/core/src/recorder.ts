@@ -688,6 +688,8 @@ export class Recorder {
   /** Reads noted while a test window is open; cleared at each boundary. */
   #reads = new Set<string>()
   #stamps = new Map<string, Set<string>>()
+  /** Counts the runs started, so the read tracker fingerprints again for each. */
+  stampEpoch = 0
   #dirReads = new Set<string>()
   /** Invisible dependencies the open test declared, by reason. */
   #opaque = new Set<string>()
@@ -846,6 +848,7 @@ export class Recorder {
     this.#dirReads.clear()
     this.#opaque.clear()
     this.#stamps.clear()
+    this.stampEpoch += 1
     this.#env.clear()
     this.#releaseSink?.()
     this.#releaseSink = null

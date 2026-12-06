@@ -460,7 +460,8 @@ read, and a version 2 header carrying a group record is refused.
   beside code that ran, a symlink standing for a file or directory that ran, a submodule or nested
   repository with edits, and a tracked file read during the run that no longer holds the bytes of
   any read (the shard's `readStamps` record carries a SHA-1 per version of each file the process
-  read, up to 8 MiB, a new one whenever its size or mtime moved between reads; every file named
+  read, up to 8 MiB, a new one whenever its size, mtime or inode moved between reads, so a rewrite
+  that keeps all three, or lands between two reads, goes unseen; every file named
   there counts as read, inside a test window or not). A file the process itself writes through `fs`
   is compared by the versions read before its first write only, so a test may swap a fixture and put
   it back; a write from a child process is not seen, and a fixture one rewrites is refused. Reads

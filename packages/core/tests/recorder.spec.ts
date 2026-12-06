@@ -4,12 +4,13 @@
  * bucket — the bookkeeping that decides what the selector can attribute.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { Recorder } from '../src/recorder.js'
+import { installReadTracking } from '../src/read-tracker.js'
 import { recordEnv } from '../src/record.js'
 import {
   recordDependency,
@@ -213,6 +214,35 @@ test('a file this process wrote is recorded as read with no version of its own',
       '/fixture.json': ['aaa'],
       '/written-first.json': [],
     })
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('a second run on a recorder with the tracker installed fingerprints the files it reads again', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({
+      source: scriptedSource([payload(tree.url, {}), payload(tree.url, {})]),
+      sink,
+      commit: 'c0ffee',
+    })
+    const file = realpathSync(join(tree.outDir, 'mod.js'))
+    const stop = installReadTracking(recorder)
+    try {
+      for (const title of ['one', 'two']) {
+        recorder.runStart()
+        recorder.testStart(title, null)
+        readFileSync(file)
+        recorder.testEnd(title, 'passed')
+        recorder.runEnd()
+        const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
+        assert.equal(Object.keys(stamps?.type === 'readStamps' ? stamps.stamps : {}).includes(file), true, title)
+      }
+    } finally {
+      stop()
+    }
   } finally {
     tree.cleanup()
   }

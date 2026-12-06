@@ -37,8 +37,8 @@ until a tag is pushed and the publish workflow runs.
   projection, a `package.json` beside code that ran, a symlink standing for a file or directory that
   ran, a git submodule or nested repository with edits, and a tracked file the tests read, in a test
   or outside one, that changed during the run and was put back (each version a read saw is
-  fingerprinted, up to 8 MiB, until the process writes the file itself, so a test may swap a
-  fixture and restore it). A refused `collect` removes the shards and note it wrote, and
+  fingerprinted when its size, mtime or inode moved, up to 8 MiB, until the process writes the file
+  itself, so a test may swap a fixture and restore it). A refused `collect` removes the shards and note it wrote, and
   `cbd build` fails when `git status` fails instead of treating the tree as clean.
 - **Code a test ran from a git submodule made `collect` and `build` fail.** Such files are marked
   like files outside the repository, since the superproject's diff never names a file inside one.
