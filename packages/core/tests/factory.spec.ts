@@ -564,6 +564,89 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a read joined to its source by a source map counts as the source', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      repo.write('.gitignore', '.cbd/\ndist/\n')
+      repo.write('tests/a.spec.ts', "test('reads', () => {})\n")
+      repo.write('src/flags.json', '{"slow":false}\n')
+      repo.write('other/notes.txt', 'n\n')
+      const commit = repo.commit('base')
+      // The build output is ignored by git; the test opened it, and its map names the source.
+      repo.write('dist/flags.json', '{"slow":false}\n')
+      repo.write('dist/flags.json.map', '{"version":3,"sources":["../src/flags.json"],"mappings":""}\n')
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'reads', file: spec, touches: [], reads: [join(root, 'dist/flags.json')] },
+      ]))
+      const cbd = createCbd({ root })
+
+      repo.write('other/notes.txt', 'changed\n')
+      cbd.build({ full: true })
+      repo.git(['checkout', '--', 'other/notes.txt'])
+
+      repo.write('src/flags.json', '{"slow":true}\n')
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a dirty package.json counts when the recording ran code beside it', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      const code = join(root, 'lib/a.js')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('uses lib', () => {})\n")
+      repo.write('lib/a.js', 'exports.f = function f() {\n  return 1\n}\n')
+      repo.write('lib/package.json', '{"main":"a.js"}\n')
+      repo.write('elsewhere/package.json', '{"name":"x"}\n')
+      const commit = repo.commit('base')
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses lib', file: spec, touches: [ref(code, 'f@0', 1, 3)] },
+      ]))
+      const cbd = createCbd({ root })
+
+      // A manifest of a directory nothing ran from is not the recording's.
+      repo.write('elsewhere/package.json', '{"name":"y"}\n')
+      cbd.build({ full: true })
+      repo.git(['checkout', '--', 'elsewhere/package.json'])
+
+      repo.write('lib/package.json', '{"main":"b.js"}\n')
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a symlink retargeted since the commit counts as the file it pointed to', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      const first = join(root, 'lib/impl-a.js')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('uses impl', () => {})\n")
+      repo.write('lib/impl-a.js', 'exports.f = function f() {\n  return 1\n}\n')
+      repo.write('lib/impl-b.js', 'exports.f = function f() {\n  return 2\n}\n')
+      symlinkSync('impl-a.js', join(root, 'lib/impl.js'))
+      const commit = repo.commit('base')
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses impl', file: spec, touches: [ref(first, 'f@0', 1, 3)] },
+      ]))
+      const cbd = createCbd({ root })
+
+      rmSync(join(root, 'lib/impl.js'))
+      symlinkSync('impl-b.js', join(root, 'lib/impl.js'))
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('building for a commit the repository does not have says so', () => {
     const { repo, spec, cleanup } = prepared()
     try {

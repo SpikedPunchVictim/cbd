@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from './paths.js'
 import { gitRelative } from './paths.js'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -680,6 +680,45 @@ export function dirtyFiles(root: string, stateDir: string, mapsDir: string | und
   }
 }
 
+/**
+ * The files each changed symlink points to, before and after the change.
+ *
+ * A test that requires a link is recorded under the file it resolved to, so the
+ * link's own path matches no evidence. Taken from one diff of the map's commit
+ * against the working tree, which lists a changed link whatever its mode did.
+ */
+function symlinkTargets(top: string, commit: string): Map<string, string[]> {
+  const found = new Map<string, string[]>()
+  let raw: string
+  try {
+    raw = git(top, ['diff', '--raw', '--no-renames', '-z', commit, '--'])
+  } catch {
+    return found
+  }
+  const fields = raw.split('\0')
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [oldMode, newMode, oldSha] = fields[i]!.slice(1).split(' ')
+    const path = resolve(top, fields[i + 1]!)
+    const targets: string[] = []
+    if (oldMode === '120000' && oldSha !== undefined) {
+      try {
+        targets.push(resolve(dirname(path), git(top, ['cat-file', 'blob', oldSha])))
+      } catch {
+        // A link whose old target cannot be read counts as unchanged.
+      }
+    }
+    if (newMode === '120000') {
+      try {
+        targets.push(resolve(dirname(path), readlinkSync(path)))
+      } catch {
+        // Gone since the diff; the old target above still counts.
+      }
+    }
+    if (targets.length > 0) found.set(path, targets)
+  }
+  return found
+}
+
 const START_SUFFIX = '.start.json'
 
 /**
@@ -827,6 +866,33 @@ const LOCKFILES = new Set([
 ])
 
 /**
+ * Everything the map depends on: the files and directories it holds evidence
+ * for, keyed as the map keys them (after a source map or projection has joined a
+ * read to its source), and the directories whose listing it depends on.
+ *
+ * One answer for select, which asks it of a change, and the build, which asks it
+ * of an uncommitted file, so the two cannot drift apart.
+ */
+function mapDependencies(map: CoverageMap): { evidence: Set<string>; dirs: string[] } {
+  const dirs = [
+    ...Object.keys(map.dirReads ?? {}),
+    // What a hook or an import listed belongs to a group of tests, not to one.
+    ...(map.readGroups ?? []).flatMap((group) => group.dirReads),
+    ...(map.importReads?.dirReads ?? []),
+  ]
+  const evidence = new Set<string>([
+    ...Object.keys(map.files),
+    ...map.seen,
+    ...Object.keys(map.reads ?? {}),
+    ...dirs,
+    ...[...map.load, ...map.between, ...map.teardown].map((ref) => ref[0]),
+    ...(map.readGroups ?? []).flatMap((group) => group.reads),
+    ...(map.importReads?.reads ?? []),
+  ])
+  return { evidence, dirs }
+}
+
+/**
  * Which changes a diff of the whole repository holds for this project.
  *
  * Everything under the root, and outside it only what the map connects to: a file
@@ -835,23 +901,7 @@ const LOCKFILES = new Set([
  * a directory above the root. The rest is another project's change.
  */
 function reachedFromRoot(root: string, map: CoverageMap): (change: Change) => boolean {
-  const evidence = new Set<string>([
-    ...Object.keys(map.files),
-    ...map.seen,
-    ...Object.keys(map.reads ?? {}),
-    ...Object.keys(map.dirReads ?? {}),
-    ...[...map.load, ...map.between, ...map.teardown].map((ref) => ref[0]),
-    // What a hook or an import read, which belongs to a group of tests, not to one.
-    ...(map.readGroups ?? []).flatMap((group) => [...group.reads, ...group.dirReads]),
-    ...(map.importReads?.reads ?? []),
-    ...(map.importReads?.dirReads ?? []),
-  ])
-  // A listed directory answers for everything below it, as `select` does.
-  const listed = [
-    ...Object.keys(map.dirReads ?? {}),
-    ...(map.readGroups ?? []).flatMap((group) => group.dirReads),
-    ...(map.importReads?.dirReads ?? []),
-  ]
+  const { evidence, dirs: listed } = mapDependencies(map)
   const outsideEvidence = [...evidence].filter((path) => !inside(path, root))
   const reaches = (path: string): boolean => {
     if (inside(path, root) || evidence.has(path) || evidence.has(dirname(path))) return true
@@ -1175,20 +1225,31 @@ export function createCbd(configured: CbdConfig): Cbd {
         ...map.tests.flatMap((entry) => entry.file ?? []),
       ])
       // Read counts as much as run. Taken from the shards, which also hold what
-      // `include` leaves out of the map.
+      // `include` leaves out of the map, and from the map, which keys a read under
+      // the source its source map or a projection names.
       const listed = new Set<string>()
       for (const record of inputs.flatMap((input) => input.records)) {
         if ('reads' in record) for (const path of record.reads ?? []) executed.add(path)
         if ('dirReads' in record) for (const path of record.dirReads ?? []) listed.add(path)
       }
-      const dirtied = uncommitted.filter(
-        (file) => inside(file, root) || executed.has(file) || listed.has(dirname(file)),
-      )
+      const known = mapDependencies(map)
+      for (const path of known.evidence) executed.add(path)
+      for (const dir of known.dirs) listed.add(dir)
+      const links = symlinkTargets(top, commit)
+      const listedDirs = [...listed]
+      const reached = (path: string): boolean =>
+        executed.has(path) || listedDirs.some((dir) => inside(path, dir))
+      const dependedOn = (file: string): boolean =>
+        reached(file) ||
+        // Node reads a package.json itself, so no read names it; it steers every
+        // file beside or below it.
+        (isResolutionFile(file) && [...executed].some((path) => inside(path, dirname(file)))) ||
+        // A link stands for the file it points to, then and now.
+        (links.get(file) ?? []).some(reached)
+      const dirtied = uncommitted.filter((file) => inside(file, root) || dependedOn(file))
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied
-      const depended = uncommitted.filter(
-        (file) => executed.has(file) || [...listed].some((dir) => inside(file, dir)),
-      )
+      const depended = uncommitted.filter(dependedOn)
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
