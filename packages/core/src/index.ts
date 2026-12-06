@@ -18,6 +18,8 @@ export type {
   BuildResult,
   Cbd,
   CbdConfig,
+  DoctorFinding,
+  DoctorResult,
   ExplainReason,
   ExplainResult,
   ExplainSelection,
@@ -62,16 +64,19 @@ export {
   testsForLine,
   testsListing,
   testsReading,
+  type Carried,
   type CoverageMap,
   type FunctionEntry,
   type LoadedMap,
+  type LinkVariance,
   type MapBuildOptions,
   type ReachedFunction,
   type ReadGroup,
+  type NonGreenTest,
   type TestEntry,
 } from './map.js'
 
-export { StaleShardError } from './resolve.js'
+export { DirtyRecordingError, StaleShardError } from './resolve.js'
 
 export {
   mutantTests,
@@ -120,6 +125,10 @@ export {
   type SelectConfig,
   type Selection,
   type Verification,
+  WARNING_CODES,
+  type WarningCode,
+  type SelectionWarning,
+  type PathDisposition,
 } from './select.js'
 
 /**
@@ -131,9 +140,13 @@ export {
  */
 export {
   GRANULARITY_ENV,
+  LIGHT_ENV,
+  lightFromEnv,
+  type LightSetting,
   SELECTION_ENV,
   writeSelection,
   type SelectionFile,
+  type SelectionPlan,
   type SelectionTest,
 } from './env.js'
 

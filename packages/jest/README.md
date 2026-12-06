@@ -27,6 +27,10 @@ module.exports = withCbd({
 - `testEnvironment` records windows (one environment and one shard per test file).
 - `withCbd` applies `CBD_SELECTION` as an anchored `testNamePattern`. Without it, recording still
   works but the run is not narrowed. Without `CBD_SELECTION` the config is returned unchanged.
+- A selection can name whole test files (`testFilePolicy: 'file'`, or a file recorded only partway).
+  Jest's pattern cannot name a file, so the environment lifts it inside those files. That needs
+  `testEnvironment` set to this package's environment in the config `withCbd` wraps, no `projects`,
+  no `--env` override and no `@jest-environment` comment in those files; otherwise every test runs.
 
 Both can live in a committed config: with `CBD_SHARD` and `CBD_SELECTION` unset they are inert.
 
@@ -55,6 +59,16 @@ a selected row is the failure CBD does not accept. Titles are escaped and joined
 
 ## Notes
 
+- **Only test files that run under this environment are recorded**, so a recording fails when a file
+  ran under jsdom, another environment or an `@jest-environment` comment, and names it. Run such
+  files separately, without cbd. The check comes with `withCbd`, so always wrap the config. It does
+  not see a file that two `projects` run, one of them under this environment.
+- A run that is narrowed without recording does not make that check.
+- `withCbd` also fails a selected run in which no test ran.
+- Both checks are a reporter, so `--reporters` on the command line is refused while recording or
+  narrowing. List your reporters in the config.
+- A spec file that fails to load, or a failing run under `--bail`, leaves its shard incomplete and
+  `cbd build` refuses it. `test.concurrent` is refused while recording.
 - Test identity is the suite path plus the test name; same-named tests in different `describe` blocks
   stay distinct.
 - Statically skipped and todo tests open no window.

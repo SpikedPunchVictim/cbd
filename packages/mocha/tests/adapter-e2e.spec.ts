@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { buildMap } from '@spikedpunch/cbd'
-import { parseShard, resolveShard, summarizeShard, type ScanOptions } from '@spikedpunch/cbd/adapter'
+import { parseShard, resolveShard, summarizeShard, type ScanOptions, writeSelection } from '@spikedpunch/cbd/adapter'
 import { statusOf } from '../src/adapter.js'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -273,6 +273,25 @@ test('CBD_SELECTION narrows a run that is not being recorded', () => {
     assert.match(output, /1 passing/)
     assert.match(output, /adds two numbers/)
     assert.doesNotMatch(output, /subtracts two numbers/)
+  } finally {
+    project.cleanup()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('every test of a file the selection names whole runs', () => {
+  const project = makeProject()
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-mocha-whole-'))
+  try {
+    const selection = join(dir, 'selection.json')
+    const entry = [{ file: null, title: 'calc adds two numbers' }]
+    writeSelection(selection, entry, [join(project.root, 'spec/calc.spec.js')])
+    const whole = runMocha(project.root, null, { CBD_SELECTION: selection })
+    assert.match(whole, /subtracts two numbers/)
+
+    writeSelection(selection, entry, [join(project.root, 'spec/other.spec.js')])
+    const narrow = runMocha(project.root, null, { CBD_SELECTION: selection })
+    assert.match(narrow, /1 passing/)
   } finally {
     project.cleanup()
     rmSync(dir, { recursive: true, force: true })

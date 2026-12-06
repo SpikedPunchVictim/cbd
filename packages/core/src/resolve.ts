@@ -88,6 +88,7 @@ export interface ResolvedShard {
     env?: Record<string, string>
     opaque?: string[]
     bucket?: true
+    import?: true
   }>
   /**
    * Files whose generated text the recording could not produce.
@@ -115,6 +116,11 @@ export interface ResolveOptions {
   scan?: ScanOptions
   /** Shared across shards so a generated file is read and indexed once per build. */
   cache?: FileCache
+  /**
+   * Whether a script that is gone may be left unresolved instead of refusing the
+   * shard: true for one git ignores, which no diff could name anyway.
+   */
+  mayBeGone?: (path: string) => boolean
 }
 
 /**
@@ -128,6 +134,23 @@ export class StaleShardError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'StaleShardError'
+  }
+}
+
+/**
+ * The recording ran or read files that differ from its commit.
+ *
+ * The map would file line numbers and behaviour of bytes the commit does not hold,
+ * and an edit reverted later shows in no diff. A distinct type because the answer
+ * is always "commit or revert, then record again", and the map already there stays.
+ */
+export class DirtyRecordingError extends Error {
+  constructor(
+    message: string,
+    readonly files: string[],
+  ) {
+    super(message)
+    this.name = 'DirtyRecordingError'
   }
 }
 
@@ -321,6 +344,16 @@ function identitiesFor(
   relocate: (file: string) => string,
 ): Map<string, Identity> {
   const empty = new Map<string, Identity>()
+  if (!existsSync(path) && options.mayBeGone?.(path) === true) {
+    // Keep which tests ran it, under coordinates nothing can match: the build
+    // marks tests that ran ignored code as selected on every change.
+    return new Map(
+      functions.map((fn, index) => [
+        rangeKey(fn.start, fn.end),
+        { file: path, key: `${fn.name || '<gone>'}@${String(index)}`, startLine: 1, endLine: 1 },
+      ]),
+    )
+  }
   verifyScript(script, path)
 
   // Resolve against the stable path, not the URL the shard names: a lane's copy is
@@ -458,7 +491,11 @@ export function resolveShard(input: ShardInput, options: ResolveOptions = {}): R
     functionRows,
   )
 
-  const relocate = createRelocator(options.scan?.relocate ?? [])
+  // The rules the shard was recorded under come first: they describe its tree.
+  const relocate = createRelocator([
+    ...(header.relocate ?? []),
+    ...(options.scan?.relocate ?? []),
+  ])
   const include = options.scan?.include
   const exclude = options.scan?.exclude
   /**
@@ -488,6 +525,7 @@ export function resolveShard(input: ShardInput, options: ResolveOptions = {}): R
     ...(record.env === undefined ? {} : { env: record.env }),
     ...(record.opaque === undefined ? {} : { opaque: record.opaque }),
     ...(record.bucket === true ? { bucket: true as const } : {}),
+    ...(record.import === true ? { import: true as const } : {}),
   }))
   const cache = options.cache ?? new FileCache()
 

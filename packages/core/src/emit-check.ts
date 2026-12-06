@@ -301,6 +301,12 @@ export function moduleScopeUnchangedFiles(input: EmitCheckInput): {
     for (const path of changedPaths) {
       if (chain.has(path) || CONFIG_NAME.test(basename(path))) return true
     }
+    // The selection's changes leave out what lies above a nested root, and a base
+    // config there configures the emit as much as one inside it. Only a file this
+    // entry extends counts: another package's tsconfig configures nothing here.
+    if (input.mapCommit !== undefined) {
+      for (const path of sinceMap().keys()) if (chain.has(path)) return true
+    }
     return false
   }
   const withdrawn = new Map<EmitCheckEntry, boolean>()
@@ -308,7 +314,12 @@ export function moduleScopeUnchangedFiles(input: EmitCheckInput): {
   let fromMap: Map<string, Change> | undefined
   const sinceMap = (): Map<string, Change> => {
     fromMap ??= new Map(
-      changesSince({ root: input.root, since: input.mapCommit!, worktree: input.worktree }).map((c) => [
+      changesSince({
+        root: input.root,
+        since: input.mapCommit!,
+        worktree: input.worktree,
+        outsideRoot: true,
+      }).map((c) => [
         join(input.root, c.path),
         c,
       ]),

@@ -44,8 +44,10 @@
  * `summarizeShard` expands the record back into ordinary test entries, so the map
  * and everything that reads it are unchanged. Version 2 shards are still read.
  */
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { DriftStats } from './types.js'
+import type { RelocationRule } from './relocate.js'
 
 export const SHARD_VERSION = 3
 
@@ -144,6 +146,12 @@ export interface ShardHeader {
    * the service's module state (`cbd-0na.2`). Absent means a test process.
    */
   role?: 'service'
+  /**
+   * The relocation rules in force where this shard was recorded, `from` already
+   * canonical. The build applies them to this shard alone, so lanes that run
+   * different copies of the tree can be built together.
+   */
+  relocate?: RelocationRule[]
 }
 
 export interface ShardTest {
@@ -262,6 +270,11 @@ export interface ShardLoadReads {
    * to every test in the shard.
    */
   bucket?: true
+  /**
+   * Set on a spec's import phase. A data file read then can define which tests
+   * exist, so a change to it can add one that no map knows about.
+   */
+  import?: true
 }
 
 /**
@@ -335,7 +348,38 @@ export interface ShardHealth {
   failedTakes?: number
 }
 
+/**
+ * Every test a spec file declares, skipped and filtered ones included. It lets a
+ * build tell a test that was renamed or deleted from one that did not run.
+ */
+export interface ShardDeclared {
+  type: 'declared'
+  file: string
+  titles: string[]
+  /**
+   * Those of `titles` the file itself skips (`test.skip`), as opposed to ones a
+   * filter left out. Only an adapter that can tell the two apart says.
+   */
+  skipped?: string[]
+  /**
+   * Those of `titles` the runner had ruled out when it listed them, for a reason
+   * it does not give. For an adapter that cannot say `skipped`.
+   */
+  idle?: string[]
+}
+
+/**
+ * What the files this process read held when it first read them, by SHA-1 of their
+ * bytes. A build compares them with the files it finds afterwards.
+ */
+export interface ShardReadStamps {
+  type: 'readStamps'
+  stamps: Record<string, string[]>
+}
+
 export type ShardRecord =
+  | ShardDeclared
+  | ShardReadStamps
   | ShardHeader
   | ShardScript
   | ShardFunction
@@ -386,16 +430,113 @@ export interface ShardSink {
   reset?(): void
 }
 
+/**
+ * A test the runner declared and never ran, because a hook failed around it. It is
+ * failed with no window, so a build keeps it selected until a run reports it.
+ */
+export function cutOffTest(title: string, file: string | null, ordinal = 0): ShardTest {
+  return {
+    type: 'test',
+    title,
+    file,
+    ...(ordinal === 0 ? {} : { ordinal }),
+    status: 'failed',
+    durationMs: 0,
+    touches: {},
+  }
+}
+
+/**
+ * A whole shard of cut-off tests, for a process that observes a run without
+ * recording it (the parent of `node --test`).
+ */
+export function writeCutOffShard(
+  path: string,
+  commit: string,
+  tests: ShardTest[],
+  options: { incomplete?: boolean } = {},
+): void {
+  const now = new Date().toISOString()
+  const header: ShardHeader = {
+    type: 'shard',
+    version: SHARD_VERSION,
+    commit,
+    pid: process.pid,
+    startedAt: now,
+  }
+  const footer: ShardFooter = { type: 'end', tests: tests.length, finishedAt: now }
+  const sink = new FileSink(path)
+  sink.reset()
+  const records = [header, ...tests, ...(options.incomplete === true ? [] : [footer])]
+  for (const record of records) sink.append(JSON.stringify(record))
+}
+
+/** The commit a shard's first line names, or `undefined` when it is not a shard header. */
+function commitOf(line: string): string | undefined {
+  try {
+    const header = JSON.parse(line) as Partial<ShardHeader>
+    return header.type === 'shard' ? header.commit : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether `path` already holds a recording of `commit`. */
+function holds(path: string, commit: string | undefined): boolean {
+  if (commit === undefined) return false
+  const text = readFileSync(path, 'utf8')
+  return commitOf(text.slice(0, text.indexOf('\n') + 1)) === commit
+}
+
+/**
+ * Writes `content`, a new recording, to `path` or to a name beside it, and answers
+ * which. Two runner processes handed one `CBD_SHARD` (`mocha a && mocha b`, two
+ * Vitest projects) must both reach the build: the one that wrote over the other's
+ * recording would have its tests alone in the map.
+ */
+function claim(path: string, content: string): string {
+  mkdirSync(dirname(path), { recursive: true })
+  const commit = commitOf(content.slice(0, content.indexOf('\n')))
+  // The sibling keeps the stem a collector matches on and the suffix a service shard is known by.
+  const suffix = /(\.service)?\.ndjson$/.exec(path)?.[0] ?? ''
+  const stem = path.slice(0, path.length - suffix.length)
+  for (let attempt = 0; ; attempt += 1) {
+    const tag = attempt === 0 ? '' : `.${String(process.pid)}${attempt === 1 ? '' : `-${String(attempt)}`}`
+    const candidate = `${stem}${tag}${suffix || (attempt === 0 ? '' : '.ndjson')}`
+    try {
+      writeFileSync(candidate, content, { flag: 'wx' })
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    if (!holds(candidate, commit)) {
+      writeFileSync(candidate, content)
+      return candidate
+    }
+  }
+}
+
 export class FileSink implements ShardSink {
   #path: string
+  /** The file this sink's recording went to, once it has one. */
+  #own: string | undefined
+  #starting = false
   constructor(path: string) {
     this.#path = path
   }
   append(line: string): void {
-    appendFileSync(this.#path, `${line}\n`)
+    if (this.#starting) {
+      this.#starting = false
+      this.#own = claim(this.#path, `${line}\n`)
+    } else appendFileSync(this.#own ?? this.#path, `${line}\n`)
   }
   reset(): void {
-    writeFileSync(this.#path, '')
+    // `CBD_SHARD` may name a folder nothing has made yet.
+    mkdirSync(dirname(this.#path), { recursive: true })
+    if (this.#own !== undefined) return writeFileSync(this.#own, '')
+    // The first line, a shard header, decides which file; until then nothing is emptied.
+    appendFileSync(this.#path, '')
+    this.#starting = true
   }
 }
 
@@ -403,8 +544,8 @@ export class FileSink implements ShardSink {
  * Lines held in memory until `open` gives them a file, which is how a recording can start before it is known to be the one that owns its shard.
  *
  * `reset` before `open` only forgets what was held, so the recorder's `runStart`
- * cannot create the shard in a process that never adopts. `open` truncates the file,
- * which is what `reset` does for an eager sink, then writes what was held.
+ * cannot create the shard in a process that never adopts. `open` takes a file as
+ * an eager sink's first line does, and writes what was held.
  */
 export class DeferredSink implements ShardSink {
   #path: string | undefined
@@ -418,8 +559,7 @@ export class DeferredSink implements ShardSink {
     else writeFileSync(this.#path, '')
   }
   open(path: string): void {
-    this.#path = path
-    writeFileSync(path, this.#held.map((line) => `${line}\n`).join(''))
+    this.#path = claim(path, this.#held.map((line) => `${line}\n`).join(''))
     this.#held = []
   }
 }

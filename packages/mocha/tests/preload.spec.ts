@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -127,4 +127,74 @@ test('an inert process loads neither the core nor the mocha adapter', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+function writeSelectionFile(dir: string, titles: string[]): string {
+  const path = join(dir, 'selection.json')
+  writeFileSync(path, JSON.stringify({ titles }))
+  return path
+}
+
+/** Runs `script` as a recording runner; answers the result and each shard's text. */
+function recordDriver(script: string, options: { selection?: string[]; record?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-mocha-second-'))
+  const driver = join(dir, 'driver.mjs')
+  writeFileSync(driver, `import { createRequire } from 'node:module'
+const Mocha = createRequire(process.argv[2])('mocha')
+const run = (title, body = () => {}) => {
+  const mocha = new Mocha({ reporter: 'dot' })
+  mocha.suite.addTest(new Mocha.Test(title, body))
+  return new Promise((done) => mocha.run(done))
+}
+${script}
+`)
+  try {
+    const runner = spawnSync(process.execPath, [driver, join(PACKAGE_ROOT, 'package.json')], {
+      cwd: PACKAGE_ROOT,
+      env: {
+        ...process.env,
+        CBD_SHARD: options.record === false ? undefined : join(dir, 'run.ndjson'),
+        CBD_SELECTION:
+          options.selection === undefined ? undefined : writeSelectionFile(dir, options.selection),
+        CBD_COMMIT: 'c0ffee',
+        NODE_OPTIONS: `--import ${AUTO}`,
+      },
+      encoding: 'utf8',
+    })
+    const shards = readdirSync(dir)
+      .filter((name) => name.endsWith('.ndjson'))
+      .map((name) => readFileSync(join(dir, name), 'utf8'))
+    return { runner, shards }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('a second mocha instance after the first fails the recording', () => {
+  const { runner, shards } = recordDriver("await run('first')\nawait run('second')")
+  assert.notEqual(runner.status, 0, runner.stderr)
+  assert.match(runner.stderr, /second Mocha instance/)
+  // One shard has no end record, so a build refuses the run.
+  assert.ok(shards.some((text) => !text.includes('"type":"end"')), shards.join('---'))
+})
+
+test('a mocha that a test runs is that test\'s own business', () => {
+  const { runner, shards } = recordDriver("await run('outer', async () => { await run('inner') })")
+  assert.equal(runner.status, 0, runner.stderr)
+  assert.doesNotMatch(runner.stderr, /second Mocha instance/)
+  assert.equal(shards.length, 1)
+})
+
+const INNER = "await run('outer', async () => { await run('inner', () => { process.stdout.write('INNER-RAN\\n') }) })"
+
+test('a selection narrows the suite, not the mocha a test of it starts', () => {
+  const { runner } = recordDriver(INNER, { selection: ['outer'] })
+  assert.equal(runner.status, 0, runner.stderr)
+  assert.match(runner.stdout, /INNER-RAN/)
+})
+
+test('a selection does not narrow the mocha a test starts when nothing is recorded', () => {
+  const { runner } = recordDriver(INNER, { selection: ['outer'], record: false })
+  assert.equal(runner.status, 0, runner.stderr)
+  assert.match(runner.stdout, /INNER-RAN/)
 })

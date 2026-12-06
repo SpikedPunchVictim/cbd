@@ -7,7 +7,16 @@
  * of that is severe: the share of changes that can be answered at all falls from
  * ~66% at a one-commit window to ~2.4% at ten.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { realpath } from './paths.js'
 import nodePath, { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { testId } from './contract.js'
@@ -21,16 +30,44 @@ import type { ShardInput, TouchRef } from './shard.js'
 /**
  * 2 added `readGroups`. A reader that predates it would treat a group's files as
  * unread and under-select, so the version is bumped and an older CBD refuses the
- * map instead. This build still reads version 1, which is a subset of 2.
+ * map instead.
+ *
+ * 3 is 1.0.0. Earlier recordings lack evidence selection relies on, data read
+ * while test files load among it, so reading one would silently skip those rules.
  */
-export const MAP_VERSION = 2
-const OLDEST_READABLE_VERSION = 1
+export const MAP_VERSION = 3
+const OLDEST_READABLE_VERSION = 3
+
+/** A map file from before the oldest readable version, told from its first bytes. */
+export function isOutdatedMap(path: string): boolean {
+  const head = Buffer.alloc(32)
+  let handle: number
+  try {
+    handle = openSync(path, 'r')
+  } catch {
+    return false
+  }
+  try {
+    readSync(handle, head)
+  } finally {
+    closeSync(handle)
+  }
+  const version = /^\{"version":(\d+)/.exec(head.toString('utf8'))
+  return version !== null && Number(version[1]) < OLDEST_READABLE_VERSION
+}
 
 export interface FunctionEntry {
   startLine: number
   endLine: number
   /** Indices into `CoverageMap.tests`. */
   tests: number[]
+}
+
+export interface NonGreenTest {
+  file: string | null
+  title: string
+  ordinal?: number
+  carried?: true
 }
 
 export interface TestEntry {
@@ -43,6 +80,11 @@ export interface TestEntry {
   id?: string
   title: string
   file: string | null
+  /**
+   * When the recording this test's evidence comes from was built. Absent when that
+   * is this map's own build; set on a test carried from an earlier one.
+   */
+  recordedAt?: string
   /**
    * Disambiguates a repeated `(file, title)` within one map.
    *
@@ -82,6 +124,25 @@ export interface ReadGroup {
   dirReads: string[]
 }
 
+export interface ImportReads {
+  reads: string[]
+  dirReads: string[]
+}
+
+export interface Carried {
+  base: string
+  tests: number
+  /**
+   * Partial updates since every test last ran in one build; 0 when this one ran
+   * them all. Absent, with the two below, on a chain that began before they were
+   * recorded.
+   */
+  depth?: number
+  /** Commit and build time of the last build that ran every test. */
+  fullBase?: string
+  fullBuiltAt?: string
+}
+
 export interface CoverageMap {
   version: number
   commit: string
@@ -114,14 +175,19 @@ export interface CoverageMap {
    * them; use `testsReading` / `testsListing` instead of indexing those directly.
    */
   readGroups?: ReadGroup[]
+  /** Files read, and directories listed, while a spec file was importing. */
+  importReads?: ImportReads
   /**
-   * Tests whose recorded outcome was a failure, by identity alone.
+   * Tests owed a run, by identity alone. Every subset selection names them until a
+   * recording shows them passing.
    *
-   * A failed test's window is not trustworthy, so it is never in `tests` and has no
-   * touches; selection does not read this. It exists so the history of maps can say
-   * a test failed at a commit (`cbd flaky`).
+   * Without `carried`: the test failed in this build's run. Its window is not
+   * trustworthy, so it is never in `tests` and has no touches. With `carried`: an
+   * incremental build brought it forward without an outcome — an earlier failure, or
+   * a test the change selected that did not run (its entry in `tests`, if any, is
+   * stale). Nothing was observed at this commit, so `cbd flaky` ignores it.
    */
-  nonGreen?: Array<{ file: string | null; title: string; ordinal?: number }>
+  nonGreen?: NonGreenTest[]
   /**
    * Tests that declared an invisible dependency, by the reason they gave.
    *
@@ -149,7 +215,7 @@ export interface CoverageMap {
    */
   unhealthy?: string[]
   /** Present on a map assembled by `carryMap`: what it was carried from. */
-  carried?: { base: string; tests: number }
+  carried?: Carried
   /** Executed before the first test. Reaching it means the module was imported. */
   load: TouchRef[]
   /** Executed outside any window. Unattributable, so it reaches every test. */
@@ -165,7 +231,10 @@ export interface CoverageMap {
    * (`untested`, nothing selected, versus `unknown-file`, everything selected).
    */
   seen: string[]
-  /** Names of the shards merged in, for provenance. Indexed by `shardTests`. */
+  /**
+   * Names of the shards merged in, for provenance. `shardTests` starts in this
+   * order; an incremental build appends the lists it carries.
+   */
   shards: string[]
   /**
    * Per shard, the tests that can observe its module-scope state.
@@ -206,8 +275,26 @@ export interface CoverageMap {
    * carry it, and readers that do not know it ignore it.
    */
   dirtyFiles?: string[]
+  /**
+   * Test files whose recording was cut short (`build --partial`): the map may lack
+   * some of their tests, so they run whole until a complete recording.
+   */
+  unfinished?: string[]
 }
 
+
+export interface LinkVariance {
+  /** Tests recorded more than once. With none, nothing was compared. */
+  compared: number
+  /** A function a test reached in `seen` of its `of` recordings. */
+  links: Array<{
+    test: { file: string | null; title: string }
+    file: string
+    function: string
+    seen: number
+    of: number
+  }>
+}
 export interface MapBuildOptions {
   commit: string
   builtAt?: string
@@ -243,12 +330,16 @@ export interface MapBuildOptions {
    * `node_modules`, matching `resolve.ts`.
    */
   keepDir?: (path: string) => boolean
+  /** Told which links were not in every recording of their test. Costs memory, so only on request. */
+  onVariance?: (report: LinkVariance) => void
   /**
    * Whether to include tests that did not pass. Default false: a test that
    * aborted early executed *less* than it should have, so its touches
    * under-select — silently. Such a window must not reach the map.
    */
   includeNonGreen?: boolean
+  /** See `ResolveOptions.mayBeGone`. */
+  mayBeGone?: (path: string) => boolean
 }
 
 /**
@@ -400,6 +491,8 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
   const reads = new Map<string, Set<number>>()
   const dirReads = new Map<string, Set<number>>()
   const readGroups: ReadGroup[] = []
+  const importReads = new Set<string>()
+  const importDirs = new Set<string>()
   const opaque = new Map<string, Set<number>>()
   const failedTests = new Map<string, { file: string | null; title: string; ordinal?: number }>()
   const included: string[] = []
@@ -476,6 +569,22 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     })
     testIndex.set(key, index)
     return index
+  }
+
+  // Per test and kind of recorder: how often it was recorded, and how often each link was.
+  const recordings =
+    options.onVariance === undefined
+      ? undefined
+      : new Map<string, { index: number; of: number; links: Map<string, [TouchRef, number]> }>()
+  const observe = (attributed: boolean, index: number, touches: ResolvedTest['touches']): void => {
+    if (recordings === undefined) return
+    const id = `${String(attributed)} ${String(index)}`
+    const at = recordings.get(id) ?? { index, of: 0, links: new Map<string, [TouchRef, number]>() }
+    recordings.set(id, at)
+    at.of += 1
+    for (const [link, ref] of new Map(touches.map((ref) => [`${ref[0]}\u0000${ref[1]}`, ref]))) {
+      at.links.set(link, [ref, (at.links.get(link)?.[1] ?? 0) + 1])
+    }
   }
 
   const attributedTests: ResolvedTest[] = []
@@ -585,6 +694,7 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
         }
       }
       addTouches(index, test.touches)
+      observe(false, index, test.touches)
     }
 
     // Import-phase reads: a helper called at spec load read a file before any
@@ -605,6 +715,11 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     const shardReads = new Set<string>()
     const shardDirReads = new Set<string>()
     for (const record of resolved.loadReads) {
+      // Noted before attribution: a spec that defined no test still read these.
+      if (record.import === true) {
+        for (const path of record.reads) for (const kept of readPaths(path)) importReads.add(kept)
+        for (const dir of record.dirReads) for (const kept of dirPaths(dir)) importDirs.add(kept)
+      }
       let targets = allTests
       let wholeShard = true
       if (record.file !== null) {
@@ -705,6 +820,20 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     const index = testIndex.get(key)
     if (index === undefined) continue
     addTouches(index, test.touches)
+    observe(true, index, test.touches)
+  }
+
+  if (recordings !== undefined) {
+    const repeated = [...recordings.values()].filter((at) => at.of > 1)
+    options.onVariance!({
+      compared: new Set(repeated.map((at) => at.index)).size,
+      links: repeated.flatMap((at) => {
+        const { file, title } = tests[at.index]!
+        return [...at.links.values()]
+          .filter(([, seen]) => seen < at.of)
+          .map(([ref, seen]) => ({ test: { file, title }, file: ref[0], function: ref[1], seen, of: at.of }))
+      }),
+    })
   }
 
   const nonGreen = [...failedTests]
@@ -760,6 +889,7 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
     reads: indexed(reads),
     dirReads: indexed(dirReads),
     ...(readGroups.length === 0 ? {} : { readGroups }),
+    ...importReadsField(importReads, importDirs),
     ...(opaque.size === 0 ? {} : { opaque: indexed(opaque) }),
     // A test that failed in one shard and passed in another is in the map as green.
     ...(nonGreen.length === 0 ? {} : { nonGreen }),
@@ -802,11 +932,10 @@ export function mergeShards(rawShards: ResolvedShard[], options: MapBuildOptions
  * evidence at all: its line ranges and reads are dropped like any other dropped
  * test's, and the files it used are still poisoned.
  *
- * **Buckets are the new run's.** The base map's `@load`/`@between`/`@teardown`
- * refs and its `shardTests`/`loadShards` describe processes that no longer exist at
- * the new commit. Dropping them makes a module-scope change in a load-reached file
- * escalate to `all`, which is the safe direction and the price of not re-running
- * the suite.
+ * **Buckets are both runs'.** What the base saw run at load, between tests or at
+ * teardown, and which of its tests were in a process that loaded each file, hold
+ * for the tests it carries. A ref whose function was edited is dropped for what
+ * this run saw, and the file is poisoned if this run did not load it.
  */
 /**
  * Map an old-side line range through a diff when its bytes are provably unchanged.
@@ -852,10 +981,82 @@ export function carryMap(
     file: string,
     range: { start: number; end: number },
   ) => { start: number; end: number } | null,
+  due: ReadonlySet<number> = new Set(),
+  /** A test that no longer exists, so a run without it still ran everything. */
+  gone: (test: { file: string | null; title: string }) => boolean = () => false,
+  /**
+   * Positive evidence a test was renamed or deleted, and so is owed nothing. Not
+   * running is not evidence: a filter inside one spec looks the same.
+   */
+  removed: (test: { file: string | null; title: string }) => boolean = () => false,
 ): CoverageMap {
   const keyOf = (test: TestEntry): string =>
     `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
-  const nextKeys = new Set(next.tests.map(keyOf))
+  const identity = (test: { file: string | null; title: string; ordinal?: number }): string =>
+    `${test.file ?? ''}\u0000${test.title}\u0000${String(test.ordinal ?? 0)}`
+  // A test that failed in the new run was re-run: its green base entry is stale,
+  // and `nonGreen` is what keeps it selected.
+  const nextKeys = new Set([...next.tests.map(keyOf), ...(next.nonGreen ?? []).map(identity)])
+  const owed = new Map<string, NonGreenTest>()
+  const owe = ({ file, title, ordinal }: NonGreenTest): void => {
+    const entry: NonGreenTest = {
+      file,
+      title,
+      ...(ordinal === undefined || ordinal === 0 ? {} : { ordinal }),
+      carried: true,
+    }
+    if (!nextKeys.has(identity(entry))) owed.set(identity(entry), entry)
+  }
+  // Deleted by an edit to its spec, so its evidence leaves nothing in doubt. `removed`
+  // alone also covers a test its unchanged spec merely did not declare this time. A
+  // compiled spec is in no diff: its source, of the same name, is in the test's evidence.
+  const stem = (path: string): string => path.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')
+  const deleted = (index: number): boolean => {
+    const test = base.tests[index]!
+    const spec = test.file
+    if (spec === null || !removed(test)) return false
+    return (
+      changed.has(spec) ||
+      [...(touchedByTest.get(index) ?? [])].some((file) => changed.has(file) && stem(file) === stem(spec))
+    )
+  }
+  // A renamed or deleted test would otherwise be owed for ever.
+  for (const entry of base.nonGreen ?? []) if (!removed(entry)) owe(entry)
+  // A test the change selects that reported nothing has evidence nobody has checked
+  // against the change. The exception is a spec that was edited and did run: a
+  // title missing from it was renamed or deleted.
+  const ranFiles = new Set(
+    [...next.tests, ...(next.nonGreen ?? [])].map((test) => test.file),
+  )
+  for (const index of due) {
+    const test = base.tests[index]
+    if (test === undefined || removed(test)) continue
+    if (test.file !== null && changed.has(test.file) && ranFiles.has(test.file)) continue
+    owe(test)
+  }
+  // Decided by what ran, not by how the build was asked for: a run of every test
+  // leaves nothing older than itself, whatever was carried in.
+  const chainOf = (): Partial<Carried> => {
+    const every = [...base.tests, ...(base.nonGreen ?? [])]
+    if (every.every((test) => nextKeys.has(identity(test)) || gone(test))) {
+      return { depth: 0, fullBase: next.commit, fullBuiltAt: next.builtAt }
+    }
+    if (base.carried === undefined) {
+      return { depth: 1, fullBase: base.commit, fullBuiltAt: base.builtAt }
+    }
+    const { depth, fullBase, fullBuiltAt } = base.carried
+    if (depth === undefined || fullBase === undefined || fullBuiltAt === undefined) return {}
+    return { depth: depth + 1, fullBase, fullBuiltAt }
+  }
+  const unfinished = [
+    ...new Set([
+      ...(next.unfinished ?? []),
+      ...(base.unfinished ?? []).filter((file) => !ranFiles.has(file)),
+    ]),
+  ].sort()
+  const stillOwed = [...(next.nonGreen ?? []), ...owed.values()].sort(
+    (a, b) => a.title.localeCompare(b.title) || (a.file ?? '').localeCompare(b.file ?? ''),
+  )
 
   const addTo = (map: Map<number, Set<string>>, index: number, value: string): void => {
     let set = map.get(index)
@@ -945,6 +1146,7 @@ export function carryMap(
   const unhealthy = [...new Set([...(base.unhealthy ?? []), ...(next.unhealthy ?? [])])]
   for (const [index, test] of base.tests.entries()) {
     if (nextKeys.has(keyOf(test))) continue
+    if (deleted(index)) continue
     if (canCarry(test, index)) {
       carried.push(index)
       continue
@@ -962,27 +1164,39 @@ export function carryMap(
   const carriedSet = new Set(carried)
   for (const group of base.readGroups ?? []) {
     const lost = group.tests.some(
-      (index) => !carriedSet.has(index) && !nextKeys.has(keyOf(base.tests[index]!)),
+      (index) =>
+        !carriedSet.has(index) &&
+        !nextKeys.has(keyOf(base.tests[index]!)) &&
+        !deleted(index),
     )
     if (!lost) continue
     for (const file of group.reads) partial.add(file)
     for (const dir of group.dirReads) partial.add(dir)
   }
 
-  // A file the base knew only through a load/teardown/between bucket has no
-  // per-test evidence to carry. The buckets are not carried, so leaving it in
-  // `seen` would answer a later change as "untested" (nothing runs) instead of
-  // the safe `all`; poison it.
-  const baseBucketFiles = new Set(
-    [...base.load, ...base.between, ...base.teardown].map((ref) => ref[0]),
+  // A dropped test stops being an observer of what its process loaded. Owed, it
+  // is selected anyway; otherwise a later change to such a file could be answered
+  // without it, so poison the file.
+  const lost = new Set(
+    base.tests.flatMap((test, index) =>
+      nextKeys.has(keyOf(test)) ||
+      carriedSet.has(index) ||
+      opaqueByTest.has(index) ||
+      owed.has(identity(test)) ||
+      deleted(index)
+        ? []
+        : [index],
+    ),
   )
+  for (const [file, shards] of Object.entries(base.loadShards ?? {})) {
+    if (shards.some((shard) => base.shardTests?.[shard]?.some((index) => lost.has(index)))) {
+      partial.add(file)
+    }
+  }
+
   const nextBucketFiles = new Set(
     [...next.load, ...next.between, ...next.teardown].map((ref) => ref[0]),
   )
-  for (const file of base.seen) {
-    if (next.seen.includes(file) || nextBucketFiles.has(file)) continue
-    if (baseBucketFiles.has(file)) partial.add(file)
-  }
   if (base.dirty === true) {
     // A file edited when the base was recorded and not re-recorded now may have
     // been reverted or changed since; it is in no HEAD diff, so `changed` cannot
@@ -1003,15 +1217,20 @@ export function carryMap(
   }
 
   const tests: TestEntry[] = [...next.tests]
+  /** A carried entry, dated by the build that last ran it. */
+  const aged = (index: number): TestEntry => {
+    const entry = base.tests[index]!
+    return { ...entry, recordedAt: entry.recordedAt ?? base.builtAt }
+  }
   const newIndex = new Map<number, number>()
   for (const index of carried) {
     newIndex.set(index, tests.length)
-    tests.push(base.tests[index]!)
+    tests.push(aged(index))
   }
   const keptIndex = new Map<number, number>()
   for (const index of opaqueKept) {
     keptIndex.set(index, tests.length)
-    tests.push(base.tests[index]!)
+    tests.push(aged(index))
   }
 
   const cloneFunctions = (
@@ -1026,32 +1245,31 @@ export function carryMap(
   const files: Record<string, Record<string, FunctionEntry>> = {}
   for (const [file, functions] of Object.entries(next.files)) files[file] = cloneFunctions(functions)
 
-  const addEntry = (
-    file: string,
-    key: string,
-    startLine: number,
-    endLine: number,
-    at: number,
-  ): void => {
-    const target = (files[file] ??= {})
-    // The base and the new run were numbered by different builds, so an equal key
-    // can name two different functions. A function is its name and range: reuse the
-    // key of an entry that is the same function, otherwise take the next free
-    // ordinal for the name rather than widening whatever already holds `key`.
+  const buckets: Record<'load' | 'between' | 'teardown', TouchRef[]> = {
+    load: [...next.load],
+    between: [...next.between],
+    teardown: [...next.teardown],
+  }
+
+  // The base and the new run were numbered by different builds, so an equal key
+  // can name two different functions. A function is its name and range: reuse the
+  // key of an entry that is the same function, otherwise take the next free
+  // ordinal for the name rather than widening whatever already holds `key`.
+  const keyFor = (file: string, key: string, startLine: number, endLine: number): string => {
     const name = key.slice(0, key.lastIndexOf('@'))
     const ordinalOf = (candidate: string): number =>
       Number(candidate.slice(candidate.lastIndexOf('@') + 1))
     let targetKey: string | undefined
     let free = 0
-    for (const [candidate, entry] of Object.entries(target)) {
+    for (const [candidate, entry] of Object.entries(files[file] ?? {})) {
       if (candidate.slice(0, candidate.lastIndexOf('@')) !== name) continue
       if (entry.startLine === startLine && entry.endLine === endLine) targetKey = candidate
       free = Math.max(free, ordinalOf(candidate) + 1)
     }
-    // The buckets are the new run's and keep their own keys. Selection joins a
-    // function to them by `file\0key`, so a carried function must take the key its
-    // bucket ref already uses, and a fresh ordinal must not collide with one.
-    for (const bucket of [next.load, next.between, next.teardown]) {
+    // Selection joins a function to the buckets by `file\0key`, so a carried
+    // function must take the key its bucket ref already uses, and a fresh ordinal
+    // must not collide with one.
+    for (const bucket of [buckets.load, buckets.between, buckets.teardown]) {
       for (const [bucketFile, bucketKey, bucketStart, bucketEnd] of bucket) {
         if (bucketFile !== file || bucketKey.slice(0, bucketKey.lastIndexOf('@')) !== name) continue
         if (targetKey === undefined && bucketStart === startLine && bucketEnd === endLine) {
@@ -1060,12 +1278,49 @@ export function carryMap(
         free = Math.max(free, ordinalOf(bucketKey) + 1)
       }
     }
-    const existing = targetKey === undefined ? undefined : target[targetKey]
+    return targetKey ?? `${name}@${String(free)}`
+  }
+
+  const addEntry = (
+    file: string,
+    key: string,
+    startLine: number,
+    endLine: number,
+    at: number,
+  ): void => {
+    const target = (files[file] ??= {})
+    const targetKey = keyFor(file, key, startLine, endLine)
+    const existing = target[targetKey]
     if (existing === undefined) {
-      target[targetKey ?? `${name}@${String(free)}`] = { startLine, endLine, tests: [at] }
+      target[targetKey] = { startLine, endLine, tests: [at] }
       return
     }
     if (!existing.tests.includes(at)) existing.tests.push(at)
+  }
+
+  // What the base saw run while a module loaded, between tests or at teardown still
+  // happens for the tests carried from it. Dropping it let a change to a function
+  // the base ran at load select only the tests that had called it.
+  for (const bucket of ['load', 'between', 'teardown'] as const) {
+    const held = new Set(buckets[bucket].map((ref) => `${ref[0]}\u0000${ref[1]}`))
+    for (const [file, key, startLine, endLine] of base[bucket]) {
+      let range = { start: startLine, end: endLine }
+      // A module-body ref is about the file, whatever its length is now.
+      if (changed.has(file) && !key.startsWith('<module>')) {
+        const moved = relocate?.(file, range)
+        if (moved === undefined || moved === null) {
+          // Edited: only a run that loaded the file again can say what it does now.
+          if (!nextBucketFiles.has(file)) partial.add(file)
+          continue
+        }
+        range = moved
+        if (base.dirty === true) partial.add(file)
+      }
+      const targetKey = keyFor(file, key, range.start, range.end)
+      if (held.has(`${file}\u0000${targetKey}`)) continue
+      held.add(`${file}\u0000${targetKey}`)
+      buckets[bucket].push([file, targetKey, range.start, range.end])
+    }
   }
 
   for (const [index, at] of newIndex) {
@@ -1103,33 +1358,105 @@ export function carryMap(
     return out
   }
 
-  // Next's groups keep their indices (its tests come first); base's follow its carried
-  // tests. A member that was not carried has no entry in `newIndex` and drops out.
+  // What a whole base process was charged with, who now has it. A run narrowed to
+  // some spec files never loads the others, which a full run would. So a test run
+  // again keeps it, and a new test in its process this time gets it too, having no
+  // earlier record of its own.
+  const ranAt = new Map(next.tests.map((test, index) => [keyOf(test), index]))
+  const processesOf = new Map<number, number[]>()
+  for (const [group, members] of (next.shardTests ?? []).entries()) {
+    for (const index of members) {
+      const groups = processesOf.get(index)
+      if (groups === undefined) processesOf.set(index, [group])
+      else groups.push(group)
+    }
+  }
+  const knownKeys = new Set(base.tests.map(keyOf))
+  const inheritors = (members: readonly number[]): number[] => {
+    const heirs = new Set<number>()
+    const processes = new Set<number>()
+    for (const index of members) {
+      const kept = newIndex.get(index) ?? keptIndex.get(index)
+      if (kept !== undefined) {
+        heirs.add(kept)
+        continue
+      }
+      const ran = ranAt.get(keyOf(base.tests[index]!))
+      if (ran === undefined) continue
+      heirs.add(ran)
+      for (const group of processesOf.get(ran) ?? []) processes.add(group)
+    }
+    for (const group of processes) {
+      for (const index of next.shardTests![group]!) {
+        if (!knownKeys.has(keyOf(next.tests[index]!))) heirs.add(index)
+      }
+    }
+    return [...heirs].sort((a, b) => a - b)
+  }
+
+  // Next's groups keep their indices (its tests come first).
   const readGroups: ReadGroup[] = (next.readGroups ?? []).map((group) => ({
     tests: [...group.tests],
     reads: [...group.reads],
     dirReads: [...group.dirReads],
   }))
   for (const group of base.readGroups ?? []) {
-    const members = group.tests
-      .map((index) => newIndex.get(index))
-      .filter((at): at is number => at !== undefined)
-      .sort((a, b) => a - b)
+    const members = inheritors(group.tests)
     if (members.length === 0) continue
     readGroups.push({ tests: members, reads: [...group.reads], dirReads: [...group.dirReads] })
   }
 
   const opaque: Record<string, number[]> = {}
   for (const [reason, indices] of Object.entries(next.opaque ?? {})) opaque[reason] = [...indices]
+  // A test this run re-recorded keeps what its earlier process marked: a mark made
+  // while a sibling spec loaded is charged to the whole process, and a narrowed
+  // run that did not load it cannot say it again. A mark the test no longer earns
+  // only over-selects, and a full build drops it.
+  const reRecorded = new Map(next.tests.map((test, index) => [keyOf(test), index] as const))
   for (const [reason, indices] of Object.entries(base.opaque ?? {})) {
     for (const index of indices) {
-      const at = newIndex.get(index) ?? keptIndex.get(index)
+      const at = newIndex.get(index) ?? keptIndex.get(index) ?? reRecorded.get(keyOf(base.tests[index]!))
       if (at === undefined) continue
       ;(opaque[reason] ??= []).push(at)
     }
   }
   for (const reason of Object.keys(opaque)) {
     opaque[reason] = [...new Set(opaque[reason]!)].sort((a, b) => a - b)
+  }
+
+  // Who loaded each file: this run's processes, and the base's for the tests it
+  // knew. Without the base's half the answer would be too narrow, so a base that
+  // cannot say leaves the map unable to, and such a change answers `all`.
+  const observers: Pick<CoverageMap, 'shardTests' | 'loadShards'> = {}
+  if (base.shardTests !== undefined && base.loadShards !== undefined) {
+    const shardTests = (next.shardTests ?? []).map((members) => [...members])
+    const at = new Map(shardTests.map((members, index) => [members.join(), index]))
+    const baseAt = base.shardTests.map((members) => {
+      const moved = inheritors(members)
+      if (moved.length === 0) return undefined
+      let index = at.get(moved.join())
+      if (index === undefined) {
+        index = shardTests.push(moved) - 1
+        at.set(moved.join(), index)
+      }
+      return index
+    })
+    const loadShards = new Map(
+      Object.entries(next.loadShards ?? {}).map(([file, shards]) => [file, new Set(shards)]),
+    )
+    for (const [file, shards] of Object.entries(base.loadShards)) {
+      for (const shard of shards) {
+        const index = baseAt[shard]
+        if (index === undefined) continue
+        let set = loadShards.get(file)
+        if (set === undefined) loadShards.set(file, (set = new Set()))
+        set.add(index)
+      }
+    }
+    observers.shardTests = shardTests
+    observers.loadShards = Object.fromEntries(
+      [...loadShards].map(([file, shards]) => [file, [...shards].sort((a, b) => a - b)]),
+    )
   }
 
   return {
@@ -1141,18 +1468,22 @@ export function carryMap(
     tests,
     files,
     ...(Object.keys(opaque).length === 0 ? {} : { opaque }),
-    ...(next.nonGreen === undefined ? {} : { nonGreen: next.nonGreen }),
+    ...(stillOwed.length === 0 ? {} : { nonGreen: stillOwed }),
     reads: merge(next.reads, readByTest),
     dirReads: merge(next.dirReads, dirByTest),
     ...(readGroups.length === 0 ? {} : { readGroups }),
-    load: next.load,
-    between: next.between,
-    teardown: next.teardown,
+    ...importReadsField(
+      [...(next.importReads?.reads ?? []), ...(base.importReads?.reads ?? [])],
+      [...(next.importReads?.dirReads ?? []), ...(base.importReads?.dirReads ?? [])],
+    ),
+    ...buckets,
+    ...observers,
     seen: [...new Set([...base.seen, ...next.seen])].sort(),
     shards: [...next.shards, `carried:${base.commit}`],
+    ...(unfinished.length === 0 ? {} : { unfinished }),
     ...(partial.size === 0 ? {} : { partial: [...partial].sort() }),
     ...(unhealthy.length === 0 ? {} : { unhealthy }),
-    carried: { base: base.commit, tests: carried.length },
+    carried: { base: base.commit, tests: carried.length, ...chainOf() },
   }
 }
 
@@ -1169,6 +1500,7 @@ export function buildMap(shards: ShardInput[], options: MapBuildOptions): Covera
     resolveShard(shard, {
       ...(options.scan === undefined ? {} : { scan: options.scan }),
       cache,
+      ...(options.mayBeGone === undefined ? {} : { mayBeGone: options.mayBeGone }),
     }),
   )
   return mergeShards(resolved, options)
@@ -1244,6 +1576,14 @@ const mapRef = (root: string, ref: TouchRef, to: (root: string, path: string) =>
   ref[3],
 ]
 
+function importReadsField(
+  reads: Iterable<string>,
+  dirReads: Iterable<string>,
+): { importReads?: ImportReads } {
+  const field = { reads: [...new Set(reads)].sort(), dirReads: [...new Set(dirReads)].sort() }
+  return field.reads.length === 0 && field.dirReads.length === 0 ? {} : { importReads: field }
+}
+
 function mapPaths(
   map: CoverageMap,
   root: string,
@@ -1267,6 +1607,9 @@ function mapPaths(
       Object.entries(map.files).map(([file, functions]) => [to(root, file), functions]),
     ),
     ...(map.partial === undefined ? {} : { partial: map.partial.map((path) => to(root, path)) }),
+    ...(map.unfinished === undefined
+      ? {}
+      : { unfinished: map.unfinished.map((path) => to(root, path)) }),
     ...(map.nonGreen === undefined
       ? {}
       : {
@@ -1309,6 +1652,14 @@ function mapPaths(
             reads: group.reads.map((file) => to(root, file)),
             dirReads: group.dirReads.map((dir) => to(root, dir)),
           })),
+        }),
+    ...(map.importReads === undefined
+      ? {}
+      : {
+          importReads: {
+            reads: map.importReads.reads.map((file) => to(root, file)),
+            dirReads: map.importReads.dirReads.map((dir) => to(root, dir)),
+          },
         }),
     seen: map.seen.map((file) => to(root, file)),
   }

@@ -30,26 +30,34 @@
  * after the suite had started.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
+  DirtyRecordingError,
   GRANULARITY_ENV,
   INSPECT_ALLOW_REMOTE_ENV,
   INSPECT_ENV,
+  LIGHT_ENV,
   SELECTION_ENV,
   StaleShardError,
   allowRemoteFromEnv,
   assertInspectorUnheld,
+  headCommit,
+  loadMap,
   mapPath,
   nearestMapCommit,
   parseInspectorTarget,
   writeSelection,
   type Cbd,
   type CbdConfig,
+  type LightSetting,
 } from '@spikedpunch/cbd'
+import { writeStartSnapshot } from '@spikedpunch/cbd/adapter'
+import { deletedSince, notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
+import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
-import { plural, shown } from './render.js'
+import { plural, shown, unrunLines } from './render.js'
 import { UsageError } from './args.js'
 
 export interface CollectOptions {
@@ -75,6 +83,14 @@ export interface CollectOptions {
   target?: string
   /** `--allow-remote`: the target is not loopback, and that is intended. */
   allowRemote: boolean
+  /** Fail, and build nothing, when the run wrote no service shard. */
+  requireService?: boolean
+  /** Run the command this many times, one build over all the recordings. */
+  repeat?: number
+  /** Exit 1 when a selected test did not run and its file does not say why. */
+  requireSelected?: boolean
+  /** Update the map although tests failed, when the failures explain the exit. */
+  allowFailures?: boolean
   out(line: string): void
   err(line: string): void
 }
@@ -92,6 +108,9 @@ export function collectShardName(now = new Date(), pid = process.pid): string {
 interface SelectionPlan {
   /** Set only for a subset; `undefined` means run everything. */
   titles?: string[]
+  /** The tests and whole files behind `titles`. */
+  selected?: Array<{ file: string | null; title: string }>
+  files?: string[]
   /** The map commit the selection read; a narrowed run carries the rest from it. */
   base?: string
   changed: number
@@ -135,7 +154,10 @@ function checkInspectTarget(target: string, allowRemote: boolean): void {
   assertInspectorUnheld(parsed)
 }
 
-function planSelection(options: CollectOptions, selectionPath: string): SelectionPlan {
+export function planSelection(
+  options: Pick<CollectOptions, 'cbd' | 'config' | 'root' | 'out' | 'err'>,
+  selectionPath: string,
+): SelectionPlan {
   const stateDir = options.config.stateDir ?? '.cbd'
 
   const base = nearestMapCommit(options.root, stateDir, options.config.mapsDir)
@@ -147,6 +169,7 @@ function planSelection(options: CollectOptions, selectionPath: string): Selectio
   }
 
   const result = options.cbd.select()
+  logSelection(options.config, options.root, result, options.err)
   const files = plural(result.changes.length, 'changed file')
   if (result.selection.mode === 'all') {
     options.out(`running all tests: ${plural(result.selection.reasons.length, 'reason')} for ${files}`)
@@ -158,15 +181,21 @@ function planSelection(options: CollectOptions, selectionPath: string): Selectio
   // ids as well, so a v2-aware adapter need not fall back to titles.
   const titles = [...new Set(result.selected.map((entry) => entry.title))]
   if (titles.length > 0) {
-    writeSelection(selectionPath, result.selected)
+    writeSelection(selectionPath, result.selected, result.selection.files)
     options.out(`selected ${plural(titles.length, 'test')} for ${files}`)
   }
-  return { titles, base, changed: result.changes.length }
+  return {
+    titles,
+    selected: result.selected,
+    files: result.selection.files ?? [],
+    base,
+    changed: result.changes.length,
+  }
 }
 
 
-function childEnv(
-  options: CollectOptions,
+export function childEnv(
+  options: Pick<CollectOptions, 'config' | 'commit' | 'target' | 'allowRemote'>,
   shard: string,
   selectionPath: string,
   titles: string[] | undefined,
@@ -187,7 +216,57 @@ function childEnv(
   // with no group wiring must not claim it.
   if (options.config.granularity === 'group') env[GRANULARITY_ENV] = 'group'
   else delete env[GRANULARITY_ENV]
+  const light = writeLightSetting(options.config)
+  if (light === undefined) delete env[LIGHT_ENV]
+  else env[LIGHT_ENV] = light
   return env
+}
+
+/**
+ * Writes what `fastRecording` asks the test process to record lightly, and returns
+ * the file's path.
+ *
+ * A listed test runs faster, often fast enough that its new duration would not list
+ * it again, so it stays listed until it takes under a tenth of the threshold. Both
+ * modes record the same functions: a missing or stale entry only costs time.
+ */
+function writeLightSetting(config: CbdConfig): string | undefined {
+  const fast = config.fastRecording
+  if (fast === undefined) return undefined
+  const stateDir = config.stateDir ?? '.cbd'
+  const path = join(config.root, stateDir, 'light.json')
+  const key = (file: string, title: string): string => `${file}\u0000${title}`
+
+  let listed = new Set<string>()
+  let durations: Array<{ file: string; title: string; ms: number }> = []
+  // Neither file is required. Without them fewer tests are listed, and the commands
+  // that need a map report a broken one themselves.
+  try {
+    const previous = JSON.parse(readFileSync(path, 'utf8')) as LightSetting
+    listed = new Set(previous.tests.map(([file, title]) => key(file, title)))
+  } catch {}
+  try {
+    const base = nearestMapCommit(config.root, stateDir, config.mapsDir)
+    if (base !== undefined) {
+      durations = loadMap(config.root, base, stateDir, config.mapsDir).map.tests.flatMap((test) =>
+        test.file === null ? [] : [{ file: test.file, title: test.title, ms: test.durationMs ?? 0 }],
+      )
+    }
+  } catch {}
+
+  const tests = new Map<string, [string, string]>()
+  for (const { file, title, ms } of durations) {
+    const id = key(file, title)
+    const threshold = listed.has(id) ? fast.slowerThanMs / 10 : fast.slowerThanMs
+    if (ms >= threshold) tests.set(id, [file, title])
+  }
+  const setting: LightSetting = { files: fast.files, tests: [...tests.values()] }
+  mkdirSync(dirname(path), { recursive: true })
+  // Renamed into place: another run in this checkout may be reading it.
+  const temporary = `${path}.${String(process.pid)}.tmp`
+  writeFileSync(temporary, JSON.stringify(setting))
+  renameSync(temporary, path)
+  return path
 }
 
 /**
@@ -205,6 +284,7 @@ function buildAfterRun(
   options: CollectOptions,
   stateDir: string,
   shards: string[],
+  startNote: string,
   plan: SelectionPlan,
   out: (line: string) => void,
   err: (line: string) => void,
@@ -227,6 +307,7 @@ function buildAfterRun(
       `map ${shown(options.root, built.path)}: ${plural(built.tests, 'test')}, ` +
         `${plural(built.files, 'file')} from ${plural(built.shards.length, 'shard')}`,
     )
+    for (const line of unrunLines(built, options.root)) out(line)
     return null
   } catch (error) {
     const map = mapPath(options.root, options.commit, stateDir, options.config.mapsDir)
@@ -236,6 +317,20 @@ function buildAfterRun(
           `stale: ${error.message}`,
       )
       return null
+    }
+    // The tests ran and their result stands; the map describes a tree that is gone.
+    if (error instanceof DirtyRecordingError) {
+      // Its shards describe bytes the commit does not hold and can never build; left
+      // in the folder they would refuse every later build at this commit.
+      for (const shard of shards) rmSync(shard, { force: true })
+      rmSync(startNote, { force: true })
+      err(
+        error.message +
+          (existsSync(map) ? ` The map at ${shown(options.root, map)} is unchanged.` : '') +
+          ' This run\'s shards were removed.',
+      )
+      // The tests' result stands, unless the config asks for a map or a failure.
+      return options.config.requireClean === true ? EXIT.error : null
     }
     const message = error instanceof Error ? error.message : String(error)
     // Core's errors already carry the prefix; adding a second one read as
@@ -335,20 +430,25 @@ export function collect(options: CollectOptions): number {
   }
 
   mkdirSync(shardDir, { recursive: true })
+  writeStartSnapshot(options.root, stateDir, options.config.mapsDir, shard)
   // A run can write several shards: one per test file (Jest, Vitest, node:test),
   // a service shard (japa), or one at the base path (mocha, japa). Snapshot the
   // directory so the build takes the ones this run touched, not an older run's.
   const shardsBefore = shardSizes(shardDir)
   const started = performance.now()
   const command = spawnPlan(options.exec)
-  const result = spawnSync(command.file, command.args, {
-    shell: command.shell,
-    cwd: options.cwd,
-    env: childEnv(options, shard, selectionPath, plan.titles),
-    // The suite is the user's to watch: forwarding rather than capturing keeps it
-    // interactive and keeps its output where they expect it.
-    stdio: 'inherit',
-  })
+  const spawn = () =>
+    spawnSync(command.file, command.args, {
+      shell: command.shell,
+      cwd: options.cwd,
+      env: childEnv(options, shard, selectionPath, plan.titles),
+      // The suite is the user's to watch: forwarding rather than capturing keeps it
+      // interactive and keeps its output where they expect it.
+      stdio: 'inherit',
+    })
+  // Every run gets the same CBD_SHARD; the sink keeps each recording beside the last.
+  let result = spawn()
+  for (let run = 1; run < (options.repeat ?? 1) && result.status === 0; run += 1) result = spawn()
   const elapsedMs = Math.round(performance.now() - started)
 
   if (result.error !== undefined) {
@@ -382,17 +482,61 @@ export function collect(options: CollectOptions): number {
     }
 
     const status = result.status ?? EXIT.error
+    let missing = 0
+    if (plan.titles !== undefined) {
+      const { notRun } = reconcile(
+        plan.selected ?? [],
+        plan.files ?? [],
+        written,
+        deletedSince(options.root, plan.base),
+      )
+      for (const test of notRun) out(notRunLine(options.root, test))
+      missing = unexplained(notRun).length
+    }
+    const required = options.requireService === true || options.config.requireService === true
+    if (required && (status === 0 || options.allowFailures === true) && !written.some((path) => path.endsWith('.service.ndjson'))) {
+      err(
+        'cbd: no service shard was recorded, so the service was never attached; no map was ' +
+          'built. Check that it starts with the instrument and the same CBD_SOCKET_DIR.',
+      )
+      return EXIT.error
+    }
+    // The shards describe the tree the run started on; a map filed under either
+    // commit could put a function on the wrong lines.
+    if (options.build && wroteShard && headCommit(options.root) !== options.commit) {
+      err('cbd: HEAD moved while the tests ran, so no map was built; collect again')
+      return EXIT.error
+    }
     // A failed run is an incomplete recording: the tests that failed are not in
     // the shard as passing, so a map built from it would stop selecting them. The
     // previous map, if any, is the better answer.
-    if (status !== 0 && options.build && wroteShard) {
+    // Opted in, a recorded failure updates an existing map: the failed tests are
+    // owed. See `finish` for why a first map is not built this way.
+    const past =
+      status !== 0 &&
+      options.allowFailures === true &&
+      recordedFailure(written) &&
+      nearestMapCommit(options.root, stateDir, options.config.mapsDir) !== undefined
+    if (status !== 0 && !past && options.build && wroteShard) {
       err('cbd: no map was built from the failed run; fix the failures and collect again')
     } else if (options.build && wroteShard) {
-      const failure = buildAfterRun(options, stateDir, written, plan, out, err)
+      const failure = buildAfterRun(
+        past ? { ...options, incremental: true } : options,
+        stateDir,
+        written,
+        join(shardDir, `${runStem}.start.json`),
+        plan,
+        out,
+        err,
+      )
       if (failure !== null) return failure
     }
 
     if (status !== 0) err(`cbd: the test command exited ${status}`)
+    else if (options.requireSelected === true && missing > 0) {
+      err(`cbd: ${plural(missing, 'selected test')} did not run`)
+      return EXIT.error
+    }
     return status
   } finally {
     rmSync(selectionPath, { force: true })

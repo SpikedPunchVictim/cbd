@@ -62,13 +62,17 @@ async function withSelection(
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-select-'))
   writeFileSync(join(dir, 'selection.json'), contents)
-  const previous = process.env.CBD_SELECTION
+  // The plugin holds what it reads, so the held copy is restored with it.
+  const names = ['CBD_SELECTION', 'CBD_SELECTION_HELD']
+  const previous = names.map((name) => process.env[name])
   process.env.CBD_SELECTION = join(dir, 'selection.json')
   try {
     await body()
   } finally {
-    if (previous === undefined) delete process.env.CBD_SELECTION
-    else process.env.CBD_SELECTION = previous
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name]
+      else process.env[name] = previous[index]
+    })
     rmSync(dir, { recursive: true, force: true })
   }
 }
@@ -534,6 +538,20 @@ test.group('cbd plugin', () => {
       const { emitter } = fakeEmitter()
       await runPlugin({ only: ['alpha'] }, { config, emitter })
       assert.deepEqual(config.filters, { tests: ['alpha'] })
+    })
+  })
+
+  // `--tests` and the selection each narrow the run, so together they narrow it
+  // to what both name; dropping either would run tests the caller did not ask for.
+  test('a caller\'s test filter is intersected with the selection', async () => {
+    await withSelection(JSON.stringify({ titles: ['beta', 'gamma'] }), async () => {
+      const config = { filters: { tests: ['alpha', 'beta'] } }
+      const { emitter } = fakeEmitter()
+      await runPlugin({}, { config, emitter })
+      assert.deepEqual(config.filters, { tests: ['beta'] })
+
+      const none = { filters: { tests: ['alpha'] } }
+      await assert.rejects(runPlugin({}, { config: none, emitter }), /no test in common/)
     })
   })
 

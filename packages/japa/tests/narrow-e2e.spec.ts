@@ -29,11 +29,12 @@ function runNarrow(env: NodeJS.ProcessEnv): string {
 function withSelection<T>(
   tests: Parameters<typeof writeSelection>[1],
   body: (path: string) => T,
+  files: string[] = [],
 ): T {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-japa-narrow-e2e-'))
   try {
     const path = join(dir, 'selection.json')
-    writeSelection(path, tests)
+    writeSelection(path, tests, files)
     return body(path)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -64,6 +65,17 @@ test.group('japa narrowing e2e', () => {
     assert.match(out, /IMPORTED selected\.spec\.js/)
     assert.match(out, /IMPORTED unselected\.spec\.js/)
     assert.match(out, /1 passed/)
+  })
+
+  test('every test of a file the selection names whole runs', () => {
+    const run = (files: string[]): string =>
+      withSelection(
+        [{ file: `${FIXTURE}unselected.spec.js`, title: 'narrow-unselected' }],
+        (path) => runNarrow({ CBD_SELECTION: path }),
+        files,
+      )
+    assert.match(run([`${FIXTURE}selected.spec.js`]), /3 passed/)
+    assert.match(run([]), /1 passed/)
   })
 
   // A selection whose file japa never resolves must fail loudly. Here the file is

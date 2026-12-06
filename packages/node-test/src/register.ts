@@ -20,12 +20,14 @@
  */
 import { spawnSync } from 'node:child_process'
 import { after, afterEach, beforeEach } from 'node:test'
-import { readSelection } from '@spikedpunch/cbd/adapter'
+import { holdRunVariables, namesFile, readSelectionPlan } from '@spikedpunch/cbd/adapter'
 import { existingPattern, fitsCommandLine, selectionPattern } from './identity.js'
 import { installNodeTest, type NodeTestHooks } from './install.js'
 
-const titles = readSelection(process.env)
-if (titles !== undefined) {
+const selection = readSelectionPlan(process.env)
+// A file the selection names whole runs unfiltered, so tests no map knows run too.
+if (selection !== undefined && !namesFile(selection.files, process.argv[1])) {
+  const { titles } = selection
   const pattern = selectionPattern(titles)
   const flag = `--test-name-pattern=${pattern}`
   const existing = existingPattern(process.execArgv)
@@ -34,7 +36,7 @@ if (titles !== undefined) {
     // In process isolation the parent runner never loads this module, so an
     // undefined context here means `--test-isolation=none`: there is no child to
     // re-execute, and the runner reads its pattern before this module runs.
-    if (isolationNone([...process.execArgv, ...process.argv])) {
+    if (isolationNone()) {
       process.stderr.write(
         'cbd: node:test is running without process isolation (--test-isolation=none), so ' +
           'CBD_SELECTION cannot be applied; the whole suite runs.\n',
@@ -67,16 +69,43 @@ if (titles !== undefined) {
   }
 }
 
-await installNodeTest({ beforeEach, afterEach, after } as unknown as NodeTestHooks)
+// Only the reporter, in the parent, sees the tests a failing `before` hook cancels.
+// A map recorded without it would silently leave them out.
+const unreported =
+  (process.env.CBD_SHARD ?? '') !== '' &&
+  process.env.NODE_TEST_CONTEXT !== undefined &&
+  process.env.CBD_NODE_TEST_REPORTER === undefined
+if (unreported) {
+  process.stderr.write(
+    'cbd: recording needs the CBD reporter, so nothing was recorded. Add ' +
+      '--test-reporter=spec --test-reporter-destination=stdout ' +
+      '--test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr\n',
+  )
+} else {
+  await installNodeTest({ beforeEach, afterEach, after } as unknown as NodeTestHooks)
+}
+
+// A process that runs test files holds both, so a runner one of its tests starts
+// does not inherit them. The parent runner must not: it passes them to each file's.
+if (
+  process.env.NODE_TEST_CONTEXT !== undefined ||
+  isolationNone()
+) {
+  holdRunVariables()
+}
 
 /** `--test-isolation=none` is the one mode that runs test files in this process. */
-function isolationNone(argv: string[]): boolean {
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]
-    if (arg === '--test-isolation=none' || arg === '--experimental-test-isolation=none') return true
-    if (arg === '--test-isolation' || arg === '--experimental-test-isolation') {
-      return argv[index + 1] === 'none'
-    }
+function isolationNone(): boolean {
+  // The command line wins over `NODE_OPTIONS`, so the last one given counts.
+  const argv = [
+    ...(process.env.NODE_OPTIONS ?? '').replace(/["']/g, '').split(/\s+/),
+    ...process.execArgv,
+    ...process.argv,
+  ]
+  let value: string | undefined
+  for (const [index, arg] of argv.entries()) {
+    const match = /^--(?:experimental-)?test-isolation(?:=(.*))?$/.exec(arg)
+    if (match !== null) value = match[1] ?? argv[index + 1]
   }
-  return false
+  return value === 'none'
 }

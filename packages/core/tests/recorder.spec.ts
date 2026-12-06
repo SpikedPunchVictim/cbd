@@ -4,12 +4,14 @@
  * bucket — the bookkeeping that decides what the selector can attribute.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
+import { canonicalPath } from '../src/paths.js'
 import { Recorder } from '../src/recorder.js'
+import { installReadTracking } from '../src/read-tracker.js'
 import { recordEnv } from '../src/record.js'
 import {
   recordDependency,
@@ -172,6 +174,106 @@ test('reads noted in a window belong to that test; reads outside are dropped', (
   }
 })
 
+test('every fingerprint of a file read, in or out of a window, reaches the shard', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({
+      source: scriptedSource([payload(tree.url, {}), payload(tree.url, {})]),
+      sink,
+      commit: 'c0ffee',
+    })
+    recorder.runStart()
+    recorder.testStart('one', null)
+    recorder.noteStamp('/data.json', 'aaa')
+    recorder.testEnd('one', 'passed')
+    // A hook between tests reads another version, and the same bytes twice.
+    recorder.noteStamp('/data.json', 'bbb')
+    recorder.noteStamp('/data.json', 'bbb')
+    recorder.runEnd()
+    const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
+    assert.deepEqual(stamps?.type === 'readStamps' ? stamps.stamps : null, { '/data.json': ['aaa', 'bbb'] })
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('a file this process wrote is recorded as read with no version of its own', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({ source: scriptedSource([payload(tree.url, {})]), sink, commit: 'c0ffee' })
+    recorder.runStart()
+    recorder.testStart('one', null)
+    recorder.noteStamp('/fixture.json', 'aaa')
+    recorder.noteStamp('/fixture.json', undefined)
+    recorder.noteStamp('/written-first.json', undefined)
+    recorder.testEnd('one', 'passed')
+    recorder.runEnd()
+    const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
+    assert.deepEqual(stamps?.type === 'readStamps' ? stamps.stamps : null, {
+      '/fixture.json': ['aaa'],
+      '/written-first.json': [],
+    })
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('a second run on a recorder with the tracker installed fingerprints the files it reads again', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({
+      source: scriptedSource([payload(tree.url, {}), payload(tree.url, {})]),
+      sink,
+      commit: 'c0ffee',
+    })
+    const file = canonicalPath(join(tree.outDir, 'mod.js'))
+    const stop = installReadTracking(recorder)
+    try {
+      for (const title of ['one', 'two']) {
+        recorder.runStart()
+        recorder.testStart(title, null)
+        readFileSync(file)
+        recorder.testEnd(title, 'passed')
+        recorder.runEnd()
+        const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
+        const keys = Object.keys(stamps?.type === 'readStamps' ? stamps.stamps : {})
+        assert.equal(keys.includes(file), true, `${title}: ${file} not in ${JSON.stringify(keys)}`)
+      }
+    } finally {
+      stop()
+    }
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('a second run on the same recorder does not carry the first run\'s fingerprints', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({
+      source: scriptedSource([payload(tree.url, {}), payload(tree.url, {})]),
+      sink,
+      commit: 'c0ffee',
+    })
+    recorder.runStart()
+    recorder.testStart('one', null)
+    recorder.noteStamp('/first.json', 'aaa')
+    recorder.testEnd('one', 'passed')
+    recorder.runEnd()
+    recorder.runStart()
+    recorder.testStart('two', null)
+    recorder.testEnd('two', 'passed')
+    recorder.runEnd()
+    assert.equal(parseShard(sink.text).some((record) => record.type === 'readStamps'), false)
+  } finally {
+    tree.cleanup()
+  }
+})
+
 test('reads during a spec scope are recorded as a loadReads record', () => {
   const tree = makeTree()
   try {
@@ -194,6 +296,7 @@ test('reads during a spec scope are recorded as a loadReads record', () => {
     assert.deepEqual(load, {
       type: 'loadReads',
       file: '/repo/tests/a.spec.ts',
+      import: true,
       reads: ['/repo/src/a.ts'],
       dirReads: ['/repo/src'],
     })
@@ -1416,4 +1519,31 @@ test('a service read taken in the load, between and teardown windows is recorded
     loadReads.flatMap((record) => record.dirReads ?? []),
     ['/svc/dir'],
   )
+})
+
+// Which window is light is decided at the take that opens it, so the flag a test's own
+// window gets travels with the take at `testStart`, and every other window is counted.
+test('only a window opened for a light test asks the source for yes/no coverage', () => {
+  const asked: boolean[] = []
+  const source: Source = {
+    ...scriptedSource([[]]),
+    takeSync: (light) => {
+      asked.push(light === true)
+      return []
+    },
+  }
+  const recorder = new Recorder({
+    source,
+    sink: new StringSink(),
+    commit: 'c0ffee',
+    light: (title) => title === 'slow',
+  })
+  recorder.runStart()
+  for (const title of ['slow', 'quick', 'slow']) {
+    recorder.testStart(title, null)
+    recorder.testEnd(title, 'passed')
+  }
+  recorder.runEnd()
+  // load/between take, then the take closing the test, per test; then teardown
+  assert.deepEqual(asked, [true, false, false, false, true, false, false])
 })

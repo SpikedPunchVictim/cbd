@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { realpath } from '@spikedpunch/cbd/adapter'
@@ -205,6 +206,116 @@ test('a selection that matches a test passes the guard', () => {
     })
     assert.equal(result.status, 0, result.stderr)
     assert.doesNotMatch(result.stderr, /no test ran/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a file the selection names whole runs every test in it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-whole-'))
+  try {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CBD_SHARD: join(dir, 'run.ndjson'),
+      CBD_COMMIT: 'jest-e2e',
+      CBD_SELECTION: join(dir, 'selection.json'),
+    }
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    const whole = realpath(join(packageRoot, 'fixture', 'tests', 'b.test.js'))
+    writeFileSync(
+      env.CBD_SELECTION!,
+      JSON.stringify({ version: 3, selected: [{ title: 'outer > passes', file: 'a' }], files: [whole] }),
+    )
+    const result = spawnSync(process.execPath, [jest, '--config', config, '--runInBand'], {
+      cwd: packageRoot,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const titles = shardsIn(dir).flatMap((shard) =>
+      recordsIn(shard)
+        .filter((record) => record.type === 'test' && record.status !== 'skipped')
+        .map((record) => (record as { title: string }).title),
+    )
+    assert.deepEqual(titles.sort(), ['outer > passes', 'second file'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a recording fails when a test file runs under another environment', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-foreign-'))
+  // Inside the fixture so Jest finds it; removed below.
+  const foreign = join(packageRoot, 'fixture', 'tests', 'foreign.test.js')
+  const skipped = join(packageRoot, 'fixture', 'tests', 'skipped.test.js')
+  try {
+    writeFileSync(skipped, "test.skip('never', () => {})\n")
+    writeFileSync(foreign, "/**\n * @jest-environment node\n */\ntest('elsewhere', () => {})\n")
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'jest-e2e' }
+    delete env.CBD_SELECTION
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    const result = spawnSync(
+      process.execPath,
+      [jest, '--config', config, '--maxWorkers=2', 'foreign', 'skipped', 'b.test'],
+      { cwd: packageRoot, env, encoding: 'utf8' },
+    )
+    assert.notEqual(result.status, 0, result.stderr)
+    assert.match(result.stderr, /not recorded[\s\S]*foreign\.test\.js/)
+    // A file under cbd's environment is not named, even with every test skipped.
+    assert.doesNotMatch(result.stderr, /^  .*(b|skipped)\.test\.js$/m)
+    // The marker left for the file is a shard a build refuses.
+    const marker = shardsIn(dir).find((path) => path.includes('foreign.test.js'))
+    assert.ok(marker, `no marker shard in ${shardsIn(dir).join(', ')}`)
+    assert.throws(() => recordsIn(marker), /no end record/)
+  } finally {
+    rmSync(foreign, { force: true })
+    rmSync(skipped, { force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a second recording at the same CBD_SHARD is not taken for a missing one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-again-'))
+  try {
+    run(dir, join(dir, 'run.ndjson'))
+    // The second recording goes beside the first, whose files stay old.
+    const past = new Date(Date.now() - 60_000)
+    for (const shard of shardsIn(dir)) utimesSync(shard, past, past)
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'jest-e2e' }
+    delete env.CBD_SELECTION
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    const again = spawnSync(process.execPath, [jest, '--config', config, '--runInBand', 'b.test'], {
+      cwd: packageRoot,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(again.status, 0, again.stderr)
+    assert.doesNotMatch(again.stderr, /not recorded/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--reporters on the command line is refused, since it would remove the checks', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-jest-reporters-'))
+  try {
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_COMMIT: 'jest-e2e' }
+    delete env.CBD_SELECTION
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    for (const flag of [['--reporters=default'], ['--reporters', 'default']]) {
+      const result = spawnSync(
+        process.execPath,
+        [jest, '--config', config, '--runInBand', 'b.test', ...flag],
+        { cwd: packageRoot, env, encoding: 'utf8' },
+      )
+      assert.notEqual(result.status, 0, result.stderr)
+      assert.match(result.stderr, /--reporters/)
+      assert.match(result.stderr, /in the Jest config/)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

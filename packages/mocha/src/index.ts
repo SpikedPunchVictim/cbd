@@ -1,5 +1,6 @@
 export {
   beginShard,
+  attachCutOff,
   installMochaAdapter,
   mochaWindowHooks,
   statusOf,

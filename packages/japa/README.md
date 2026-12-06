@@ -91,6 +91,16 @@ A configured service that cannot be reached is an **error**, not a silent skip: 
 server would escalate every server-side change to a full run, and skipping quietly reproduces exactly
 the problem CBD exists to avoid.
 
+If the suite stops the service with `SIGTERM`, give the service a handler, so that it exits normally
+and writes what it still holds:
+
+```js
+process.once('SIGTERM', () => process.exit())
+```
+
+Without it, or after `SIGKILL`, the last coverage can be lost. A map with lost coverage runs
+everything.
+
 Deployed copies (a lane, a container image) can be mapped back to the checkout with
 `CBD_RELOCATE_FROM` / `CBD_RELOCATE_TO`, so the map is keyed by repository paths.
 
@@ -103,6 +113,10 @@ You can also pass titles explicitly:
 ```js
 configure({ plugins: [cbd({ only: ['adds two numbers'] })] })
 ```
+
+A `--tests` filter of your own is intersected with the selection, and the run is refused if they
+share nothing. Test files the selection names as whole run whole. With `CBD_INSPECT` (set by
+`cbd collect --target`) the plugin records a service by attaching to it.
 
 An explicit `only` wins over the environment. Recording and selection are independent: selection can
 run without recording, and recording without selection.
@@ -135,8 +149,8 @@ cbd({
 
 ## Notes
 
-- Test identity is the suite path plus the test name (`outer > inner > adds`) and the file, so two
-  same-named tests in one file stay distinct.
+- Test identity is the bare test title (japa's `title.original`) and the file. Group and suite names
+  are not part of it. Same-named tests in one file are told apart only by the order they start in.
 - A statically skipped test opens no window.
 - Selection titles are bare japa titles; a fully qualified title matches nothing in japa's filter.
 

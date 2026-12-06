@@ -81,12 +81,13 @@
  * stays, because a source opened once cannot read a process that arrived after it.
  */
 import { randomUUID } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import net from 'node:net'
 import { basename, dirname, join } from 'node:path'
 import { DEFAULT_INSPECTOR_TIMEOUT_MS } from './inspector.js'
 import {
+  SHORT_SOCKET_PREFIX,
   INSTRUMENT_PROTOCOL,
   LineSplitter,
   SOCKET_DIR_ENV,
@@ -341,12 +342,22 @@ function buildRequest(
 }
 
 /**
- * What to connect to for a `pid-N.sock` path: the path itself, or on Windows the
- * pipe name the file holds (see `pipeNameFor`). A file that names no pipe is a
- * stale or foreign file and is refused like any other unreachable socket.
+ * What to connect to for a `pid-N.sock` path: the path itself, or, when it is a
+ * plain file, what that file names — a Windows pipe (`pipeNameFor`) or a short
+ * unix socket (`shortSocketFor`). A stale or foreign file, or a socket another
+ * user owns, is refused like any other unreachable socket.
  */
 export function endpointOf(path: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform !== 'win32') return path
+  if (platform !== 'win32') {
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return path
+    const name = readFileSync(path, 'utf8').trim()
+    // Anything else is left for `connect` to refuse as it does any stale file.
+    if (!name.startsWith(SHORT_SOCKET_PREFIX)) return path
+    if (lstatSync(name, { throwIfNoEntry: false })?.uid !== process.getuid?.()) {
+      throw new SocketSourceError(`${path} does not name a socket of this user`)
+    }
+    return name
+  }
   const name = readFileSync(path, 'utf8').trim()
   if (!name.startsWith('\\\\.\\pipe\\')) throw new SocketSourceError(`${path} does not name a pipe`)
   return name
@@ -883,7 +894,8 @@ export async function socketSource(options: SocketSourceOptions = {}): Promise<Q
     process.stderr.write(
       `cbd: coverage from pid ${String(hello.pid)} was lost and could not be recovered ` +
         `(${error.message}). The map for this run is missing that window and selection ` +
-        'may under-select.\n',
+        'may under-select. A process stopped by SIGTERM writes its coverage only if it ' +
+        "handles the signal: process.once('SIGTERM', () => process.exit()).\n",
     )
   }
 
@@ -902,14 +914,16 @@ export async function socketSource(options: SocketSourceOptions = {}): Promise<Q
    * So numbered windows are always recovered; the fallback is spent once.
    */
   let fallbackTaken = false
+  /** The target is gone and a recovery found nothing: counted once, nothing more to ask. */
+  let nothingLeft = false
   function dispatch(): PendingTake {
     if (closed) throw new SocketSourceError('the source is closed')
-    // The target is gone and the whole lifetime it left behind has been read. A
+    // The target is gone and whatever it left behind has been read or counted lost. A
     // window it did not exist for is empty, which is the truth — and asking anyway
     // would spend a write and a timeout on every remaining test. A take that was
     // *served* before the death has a numbered window and is recovered below, so
     // this only skips takes that could never have one.
-    if (client.gone && fallbackTaken) {
+    if (client.gone && (fallbackTaken || nothingLeft)) {
       return { seq: nextSeq++, settle: () => Promise.resolve([]) }
     }
 
@@ -976,6 +990,7 @@ export async function socketSource(options: SocketSourceOptions = {}): Promise<Q
           }
         }
         reportLoss(error)
+        if (client.gone) nothingLeft = true
         throw error
       },
     )

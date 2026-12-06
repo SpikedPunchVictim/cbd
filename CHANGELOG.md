@@ -3,6 +3,277 @@
 All packages share a version. Dates are release dates; the working tree is `unreleased`
 until a tag is pushed and the publish workflow runs.
 
+## 1.0.0 — 2026-12-06
+
+- **Breaking: maps built before 1.0.0 are not read.** They lack evidence that selection now relies
+  on. `collect` records everything once and builds a fresh map; if you build maps yourself, record a
+  full run and use `cbd build --full`. Upgrade every `@spikedpunch/cbd*` package together, so that
+  the recording is new too.
+
+- **Jest: a test file under another environment was skipped.** A file that ran under jsdom, a custom
+  environment or an `@jest-environment` comment wrote nothing, so the map did not hold its tests, but
+  a narrowed run still filtered them out: a **miss**. A recording through `withCbd` now fails and
+  names such files; run them separately, without cbd. If your project has any, record again.
+- Jest: `--reporters` on the command line replaced `withCbd`'s reporter, so a narrowed run that ran
+  nothing passed. It is now refused while recording or narrowing. Vitest's `--reporter` does the same
+  to cbd's reporter and cannot be detected; add the cbd reporter to the flags.
+- **Mocha: tests of a second Mocha instance were skipped.** A script that ran two instances in one
+  process recorded only the first, and a narrowed run filtered the second's tests out: a **miss**.
+  Such a recording now fails. Run each instance in its own process, and record again. A mocha that
+  a test starts is that test's own, and a selection no longer filters it.
+- **A file read or directory listed outside `--root` was not recorded**, so changing it selected
+  nothing: a **miss** in monorepo packages. Everything inside the repository that `include` allows
+  now counts. Selection also missed a file read by a root hook above the root, and a new file in a
+  directory listed from above it. Record again.
+- **A map recorded over uncommitted edits missed tests.** Its line numbers were the edited file's,
+  filed under the commit, so a later change could land on the wrong function: a **miss**. A build
+  now refuses, names the file and keeps the map already there, when the recording ran, loaded,
+  read or listed a file that differs from its commit. `collect` still returns the test result (an
+  error with `requireClean`, which asks for a map or a failure), and `collect` builds nothing if
+  HEAD moved while the tests ran. Commit the file, or ignore it in git
+  if a test writes it. `collect` and `run` note the files that differ when they start
+  (`<stem>.start.json` beside the shard), so a file edited at the start and reverted before the
+  build still counts. The refusal also covers a read joined to its source by a source map or
+  projection, a `package.json` beside code that ran, a symlink standing for a file or directory that
+  ran, a git submodule or nested repository with edits, and a tracked file the tests read, in a test
+  or outside one, that changed during the run and was put back (each version a read saw is
+  fingerprinted when its size, mtime or inode moved, up to 8 MiB, until the process writes the file
+  itself, so a test may swap a fixture and restore it). A refused `collect` removes the shards and note it wrote, and
+  `cbd build` fails when `git status` fails instead of treating the tree as clean.
+- **Code a test ran from a git submodule made `collect` and `build` fail.** Such files are marked
+  like files outside the repository, since the superproject's diff never names a file inside one.
+  This holds for a path with a space and for a nested repository added with no `.gitmodules` entry.
+- **`emitCheck` kept its verdict when a base `tsconfig` above a nested root changed.** The verdict
+  is now withdrawn when any file the entry extends changed.
+- `cbd update` refuses a dirty tree for a file the map reached by a read or a listing above the
+  root, not only one that ran, instead of running the suites and failing afterwards.
+- `cbd build` now says which shards it left out because they were recorded at another commit, in a
+  line of output and in `skippedShards` with `--format json`. A script that empties the shard folder
+  before recording can fail on it: HEAD moved while it recorded.
+- `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
+  edited test files whole, and builds the updated map.
+- `cbd run` stops when another `begin` or `update` replaced its session while the command ran.
+- `fastRecording` (config, off by default) records tests that took a second or more, and the spec
+  files you list, with V8's yes/no coverage. Loop-heavy tests record much faster and the map is the
+  same. Only the test process; see the README.
+- The config schema rejected `granularity: "group"`, which cbd accepts, so editors flagged it.
+- The README now says what selection assumes: a test runs the same code each time.
+- Vitest: a spec file with every test skipped made the build refuse the run. Add
+  `@spikedpunch/cbd-vitest/reporter` to `reporters` and it is built. The reporter no longer fails a
+  selection whose tests are there and skipped by their own source.
+- A test runner that a test started inherited `CBD_SELECTION`, narrowed itself to the outer run's
+  titles, ran nothing and exited 0, so the test could pass although it would fail in a full run. It
+  also inherited `CBD_SHARD`, and one that died could make the build refuse the whole run. Every
+  adapter now takes both out of the test process's `process.env`; tests and hooks no longer see them.
+- `--require-selected` failed `collect` and `finish` for the tests of a deleted spec file.
+- A compiled test file that git ignores and that was not built at that moment counted as deleted. A
+  build forgot its tests, or `select` left an owed one out, and they were **missed** until a full
+  record. It now counts as deleted only when the diff deleted a source file of its name and no file
+  of that name is left. Otherwise it is kept until it is built or until `build --full`.
+- `--commit`, `--against` and `--base` take a short sha or any ref, not only a full sha.
+- A test file added or moved since the earlier map, that no command loaded, was left out of the new
+  map and **missed** from then on: a suite missing from the commands, or a command cut short after a
+  failing test. The build now says `never run` and selects the file whole until it runs.
+- A test that had never passed was forgotten when a build left its spec file out.
+- A map recorded with uncommitted data outside the project root, read but not run, was not marked
+  dirty.
+- `node:test`: a spec that threw partway through loading, after some tests had run, was recorded as
+  complete, so the tests after the throw were never selected. The recording is now incomplete.
+- `verify`, and the failures `collect` and `finish` list, counted a service's records as tests of
+  their own.
+- A service process that died with nothing left to recover was counted as a lost window at every
+  later test. It is counted once, and the message says how to keep the coverage of a process stopped
+  by `SIGTERM`.
+- An incremental build keeps what the earlier map saw run while modules loaded, between tests and at
+  teardown, and which tests loaded each file. It kept only the new run's. A change to a function the
+  earlier map saw run at load, in a file the new run also touched, then selected only the tests that
+  had called it and **missed** the tests that had loaded it. In files the run did not touch, or saw
+  only partly, a change ran everything: most module-level edits after one partial update, and edits
+  to spec files the update did not run. Rebuild a map that was updated incrementally with an earlier
+  build (`cbd build --full`).
+
+- A plain `cbd build` also carries the earlier map forward when a spec file declared a test the run
+  did not run. It did so only when a whole file recorded nothing, so merging the shards of a selected
+  run, as split jobs do, could drop the unselected tests of files that ran in part. Not under
+  `node:test`, which declares nothing: pass `--incremental` there.
+
+- An incremental build owes a test that a run declared and never ran. A test added to a changed
+  spec file is not selected under the default `testFilePolicy`, and the update then left it out of
+  the map for good, so later changes to the code it covers did not select it. The next selection now
+  runs it. `node:test` lists no declared tests: set `testFilePolicy: "file"` there.
+
+- `select --split` reports a split key, and `--split-key` fails a job that divided the tests
+  differently.
+
+- `build --variance` reports the functions a test reached in only some of its recordings.
+
+- `collect --repeat <n>` records one command several times and builds from all the runs.
+
+- `verify` no longer reports nothing missed when the command failed and a skipped test file recorded
+  nothing, as one that fails to load does.
+
+- `collect --allow-failures` and `finish --allow-failures` update an existing map although tests
+  failed, when every failed command recorded a failed test. The failed tests stay owed and the exit
+  status stays non-zero.
+
+- An incremental build forgot, for a test it ran again, the files the test's process had loaded and
+  the data read there. A run narrowed to some spec files does not load the others, so a later change
+  to one of them, or to what only it imports, **missed** that test. Both are now kept, and new
+  tests in that process get them too, until `build --full`.
+
+- Mocha lists the tests a `.only` left out, so a plain build carries or owes them. Without that they
+  read as deleted.
+
+- Deleting or renaming a test no longer makes the next change to what it ran select everything,
+  when the update's diff includes its spec file (for a compiled spec, its source of the same name).
+  Not under `node:test`.
+
+- A plain `cbd build` of a run filtered with `vitest -t` or `.only` keeps the filtered-out tests.
+
+- A Jest spec file that fails to load leaves its shard incomplete, so the build refuses it, as under
+  Vitest and `node:test`.
+
+- `collect --require-selected` and `finish --require-selected` fail the command when a selected test
+  did not run.
+
+- A selection of only whole files with no mapped test now answers `all` (`nothing-to-name`); no
+  runner filter can express it, and `collect` read it as nothing to run.
+- `select --format summary` counts owed tests among its reasons.
+
+- A recording never empties another process's shard of the same commit; it writes beside it. Before,
+  `mocha a && mocha b` (or two Vitest projects running one file) kept only the last one's tests.
+- `collect --no-select` and `begin --no-select` no longer discard the earlier map: a command that
+  leaves a spec out carries its tests, as a plain `cbd build` does.
+
+- A partial update that left out only statically skipped tests now counts as a full one for
+  `maxUpdates` (japa, Jest and mocha say which are skipped).
+
+- **Jest:** a selection that names whole test files now runs those files whole and the rest by name,
+  instead of the entire suite.
+
+- **`cbd select --split <i>/<n>`** gives each CI job its share of a subset, balanced by recorded
+  duration.
+
+- **Shadow mode.** `cbd verify --shadow` runs the whole suite as the real test step and keeps its
+  exit status; `cbd stats --selections` reports the misses `verify` has seen over time.
+
+- **`cbd stats --selections`** counts the selections that answered `all`, by cause and file. Each
+  `select`, `collect` and `begin` is logged to `.cbd/selections.ndjson`.
+
+- A `CBD_SHARD` in a folder that does not exist now creates it, instead of failing with `ENOENT`.
+
+- **`refresh`** (config): each selection also runs that many of the tests whose evidence is oldest,
+  so a map kept current by partial runs is re-recorded over time.
+
+- **`cbd doctor`** lists what costs a map precision or trust: built from a dirty tree, past its
+  limits, partial chain, partial or unfinished files, owed tests, code a diff cannot show.
+
+- **Selected and not run.** After running a subset, `collect` and `finish` name each selected test
+  that did not run and why (skipped, no longer declared, its file did not run).
+
+- **`cbd verify -- <full test command>`** runs the whole suite and names each failing test the
+  selection would have skipped. **`cbd select --commit <a> --against <b>`** shows what two maps
+  choose for the same change.
+
+- **Answers a wrapper can act on.** `selection.warningDetails` gives each warning a stable `code`,
+  and `select --strict --allow <code>` accepts named codes. `selection.paths` has a disposition for
+  every changed path. `stats --format json` gains `perTestFile` (tests, owed tests, whether the
+  recording completed).
+- **A test file recorded only partway runs whole** (`build --partial`), until a complete recording of
+  it. Before, tests the interrupted run never reached were selected by nothing.
+
+- **`cbd begin`, `cbd run`, `cbd finish`.** One selection over several test commands, run in
+  parallel if wanted, and one map from them. `finish` refuses a failed or silent command, a moved
+  HEAD and a dirty tree, and lists the selected tests that did not run and the tests that failed.
+
+- **`cbd gc` keeps what other branches and worktrees need.** It kept only the map of the current
+  checkout, so pruning on `main` could remove the only map in a long-lived branch's history.
+
+- **`requireClean` keeps uncommitted work out of a shared map.** With it, `cbd build` refuses and
+  names the dirty files. An uncommitted edit outside the root that the recording ran now marks a map
+  dirty too; before, only changes under the root did, and reverting such an edit left no diff.
+
+- **A renamed or deleted test is no longer owed a run for ever.** `cbd-japa`, `cbd-vitest`,
+  `cbd-jest` and `cbd-mocha` now name every test each spec file declares, and a build that carries
+  forward drops an owed test its spec no longer declares. A test that only did not run stays owed.
+  `cbd-node-test` cannot list them: `cbd build --full` clears such an entry there.
+
+- **`--bail` can no longer drop tests from a map.** japa reports the tests it never ran as skipped,
+  which a map leaves out; `cbd-japa` records them as failed, so they are selected until one runs.
+  Jest and Vitest never start the files after a failing one, so a failing run under `--bail` now
+  leaves its shard incomplete and `cbd build` refuses it (`--partial` still builds it).
+
+- **Suites that test a server in another process.** `cbd collect --require-service` (config
+  `requireService`) fails and builds nothing when no service shard arrives. A `CBD_SOCKET_DIR` too
+  deep for a unix socket path now works: the socket goes under `/tmp` and the directory holds a file
+  naming it. The instrument spaces out its recovery snapshots when writing one is slow. `cbd-japa`
+  intersects a caller's `--tests` with the selection instead of replacing it, and refuses when they
+  share nothing. A script git ignores that was deleted before `build` no longer refuses the build.
+
+- **`testFilePolicy: 'file'` runs every test in a changed test file**, so a test the change added runs
+  without paying for the whole suite. The selection lists those files (`selection.files`) and the
+  selection file takes a version 3 shape that a title-only reader refuses. Jest, and mocha with
+  `--parallel`, cannot filter by file and run everything when one is named. An adapter written against
+  the library reads it with `readSelectionPlan`.
+
+- **A test that failed at recording is part of every selection until it passes.** The map listed a
+  failed test in `nonGreen`, which selection never read, so a selected run could pass while a test
+  reaching the changed code was still failing. A subset selection now names these tests
+  (`selection.owed`, and in the emitted selection file), an incremental build carries them forward
+  (marked `carried`, which `cbd flaky` does not count as a failure at that commit), and an entry is
+  dropped once the test passes or is deleted.
+- **A test that failed when re-run is no longer carried as passing.** An incremental build counted
+  only passing tests as re-run, so the map could hold the same test as green and failed at once.
+
+- **A test the change selected that did not run stays selected.** An incremental build carried it
+  with evidence nothing had checked against the change, so a cancelled command could hide it from
+  every later selection. The build now asks what the base map selects for the diff and keeps any of
+  those tests that reported nothing in `nonGreen` until they run. A title missing from an edited spec
+  that did run is taken as renamed or deleted.
+- **A plain `cbd build` of an incomplete run carries forward instead of forgetting.** When a spec the
+  nearest map knows is still on disk and reported nothing, the build is incremental. `--full` (the
+  library's `full`) builds from the shards alone, and `collect --no-select` does so. A run that
+  filtered tests inside a spec is not detected; pass `--incremental` for it.
+- **A second build at a commit keeps what the first recorded.** `build` skipped the commit's own map
+  when choosing what to carry from, so a narrower run at an already-mapped commit replaced it with only
+  the tests that ran, and the rest were no longer selected by anything.
+
+- **Tests cut off by a failing hook are no longer lost.** A failing `before`/`beforeAll`/`setup`
+  drops tests without a test event, so they were absent from the map and no later change selected
+  them. They are now recorded as failed (mocha, Vitest, japa, node:test; Jest already did this).
+- **Breaking: node:test recording requires the CBD reporter.** Only the runner's events show the tests
+  a `before` hook cancels, so without `@spikedpunch/cbd-node-test/reporter` the register module
+  records nothing and says so.
+- **Breaking: `installVitest` needs a `beforeAll` hook** alongside the three it already took.
+
+- **A change outside the project root is selected when tests are connected to it.** The diff stopped
+  at the root, so editing a sibling package that a test imports selected nothing. A change out there
+  now counts when the map has evidence for the file or for its sibling directory, and so does a
+  dependency manifest or lockfile above the root.
+
+- **Each shard records its relocation rules.** The build took one `CBD_RELOCATE_FROM`/`TO` pair, so
+  a second deployed copy stayed keyed under its own folder and a change to the source silently missed
+  its tests. Lanes with different rules now build together.
+- **Tests that ran code no diff can report are selected on every change:** code git ignores, and code
+  outside the repository such as a linked sibling package (outside the temp directory). The build
+  marks them `opaque` and names the files (`unseenCode`). This widens selections for suites that
+  execute such code.
+
+- **A changed data file that was read while a test file loaded runs everything.** Such a file can be a
+  table of cases, and a case added to it ran in no recording, so it was never selected. This applies
+  under either `testFilePolicy`, and also to data a source module reads while it is imported. Data read
+  inside a test stays narrow.
+
+- **Importing a module no longer counts as reading it.** Node 24 loads modules through the public
+  `fs`, which the read tracker watches, so in a one-process runner every imported source was a
+  dependency of every test and any edit selected the whole suite. Loads of JavaScript and TypeScript
+  by Node's module loader are skipped; imported JSON and reads by test or source code still count.
+
+- **A chain of partial maps can expire.** A carried map records how many partial updates separate it
+  from a build that ran every test, and that build's commit and time. `maxUpdates` and
+  `maxFullAgeCommits` answer `all` (reason `chain-expired`) past a limit, so the next run renews the
+  map. `maxAgeCommits` could not do this: a map updated often never looked old.
+
 ## 0.2.0 — 2026-11-20
 
 - **A shard with a record after its end record, or the same test identity twice, is refused.** A

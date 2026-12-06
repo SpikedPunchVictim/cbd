@@ -76,12 +76,19 @@ export {
   GRANULARITY_ENV,
   granularityFromEnv,
   INCLUDE_SELF_ENV,
+  LIGHT_ENV,
+  lightFromEnv,
+  namesFile,
   readSelection,
+  holdRunVariables,
+  readSelectionPlan,
+  runVariable,
   readSelectionTests,
   scanFromEnv,
   SELECTION_ENV,
   writeSelection,
   type SelectionFile,
+  type SelectionPlan,
   type SelectionTest,
 } from './env.js'
 
@@ -111,6 +118,7 @@ export { installProcessTracking, type ProcessSink } from './process-tracker.js'
 export { SOCKET_DIR_ENV, socketDirFromEnv } from './instrument-protocol.js'
 
 export { realpath } from './paths.js'
+export { dirtyFiles, mapDependsOn, writeStartSnapshot } from './factory.js'
 
 export { canonicalProjectionRules, projectPath, type ProjectionRule } from './projection.js'
 
@@ -136,6 +144,8 @@ export {
   IncompleteShardError,
   ShardVersionError,
   StringSink,
+  cutOffTest,
+  writeCutOffShard,
   parseShard,
   summarizeShard,
   type ParseShardOptions,

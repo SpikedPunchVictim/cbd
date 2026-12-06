@@ -17,13 +17,26 @@
  *   test_done   -> a window closes with the status from the test object
  *   (teardown)  -> the footer
  */
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { TestEnvironment } from 'jest-environment-node'
 import { shardPathFor, statusOf, titleOf, type JestTestLike } from './identity.js'
 
 interface JestContextLike {
   testPath?: string
+}
+
+interface JestBlockLike extends JestTestLike {
+  type?: string
+  children?: JestBlockLike[]
+}
+
+function testsIn(node: JestBlockLike): Array<{ title: string; skipped: boolean }> {
+  if (node.children !== undefined) return node.children.flatMap(testsIn)
+  const title = titleOf(node)
+  // `mode` is what the file wrote; a name pattern or `.only` does not change it.
+  const { mode } = node as { mode?: string }
+  return title === null ? [] : [{ title, skipped: mode === 'skip' || mode === 'todo' }]
 }
 
 /** `import()` that survives a CommonJS compile. */
@@ -41,6 +54,7 @@ interface CoreAdapter {
     testStart(title: string, file: string | null): void
     testEnd(title: string, status: 'passed' | 'failed' | 'skipped'): void
     testAbandon(): void
+    declared(file: string, titles: string[], skipped: string[]): void
     noteOpaque(reason: string): void
   }
   inProcessSource(): Promise<unknown>
@@ -52,6 +66,8 @@ interface CoreAdapter {
   packageCodeRoots(moduleUrl: string, packageName: string): string[]
   scanFromEnv(): Record<string, unknown> | undefined
   granularityFromEnv(): 'group' | undefined
+  runVariable(name: 'CBD_SHARD' | 'CBD_SELECTION'): string | undefined
+  holdRunVariables(env?: NodeJS.ProcessEnv): void
 }
 
 let warnedGranularity = false
@@ -65,18 +81,33 @@ class CbdEnvironment extends TestEnvironment {
   #opened = new WeakSet<object>()
   #open = 0
   #refused = false
+  #started = false
+  #whole = false
+  /** `--bail` never starts the suites after a failing one, which then have no shard. */
+  #bail: boolean
+  #failed = false
 
   constructor(config: unknown, context: JestContextLike) {
     super(config as never, context as never)
     this.#file = absolute(context?.testPath ?? null)
+    this.#bail = ((config as { globalConfig?: { bail?: number } })?.globalConfig?.bail ?? 0) > 0
   }
 
   override async setup(): Promise<void> {
     await super.setup()
-    const base = process.env.CBD_SHARD
-    if (base === undefined || base === '') return
+    // Without any of these the environment stays inert and the core is not loaded.
+    // The held names are there once an earlier file of this process has run.
+    const told = ['CBD_SHARD', 'CBD_SELECTION', 'CBD_SHARD_HELD', 'CBD_SELECTION_HELD']
+    if (!told.some((name) => process.env[name])) return
 
     const core = (await importModule('@spikedpunch/cbd/adapter')) as CoreAdapter
+    const base = core.runVariable('CBD_SHARD')
+    this.#whole = selectedWhole(this.#file, core.runVariable('CBD_SELECTION'))
+    // A runner that a test starts must inherit neither, from the process's
+    // environment or from the test's own copy of it.
+    core.holdRunVariables()
+    core.holdRunVariables((this.global as unknown as { process: NodeJS.Process }).process.env)
+    if (base === undefined) return
     // Jest reports no suite boundary to this adapter, so a group request would
     // collapse the whole file into one window. Warn and record per test.
     if (core.granularityFromEnv() === 'group' && !warnedGranularity) {
@@ -110,7 +141,18 @@ class CbdEnvironment extends TestEnvironment {
     if (this.#recorder !== null) {
       // A refused run leaves no end record, so a build refuses the shard instead
       // of accepting coverage charged to the wrong test window.
-      if (!this.#refused) {
+      if (this.#bail && this.#failed) {
+        process.stderr.write(
+          'cbd: a test failed under --bail, so the run may be cut short; this shard is left ' +
+            'incomplete and cbd build will refuse it.\n',
+        )
+      } else if (!this.#started) {
+        // A spec that failed to load declared nothing: its tests would be unknown.
+        process.stderr.write(
+          `cbd: ${this.#file ?? 'a test file'} failed to load, so its tests are unknown; this ` +
+            'shard is left incomplete and cbd build will refuse it.\n',
+        )
+      } else if (!this.#refused) {
         // Outside every test window: transformed-script coordinates are fetched here.
         await this.#recorder.runEnd()
       }
@@ -125,9 +167,25 @@ class CbdEnvironment extends TestEnvironment {
     await super.teardown()
   }
 
-  override async handleTestEvent(event: { name: string; test?: JestTestLike }): Promise<void> {
+  override async handleTestEvent(
+    event: { name: string; test?: JestTestLike },
+    state?: { rootDescribeBlock?: JestBlockLike; testNamePattern?: RegExp | null },
+  ): Promise<void> {
+    // The selection wants this file whole, tests it has never seen included, and
+    // `withCbd`'s name pattern would filter them. Recording or not.
+    if (event.name === 'run_start' && state && this.#whole) state.testNamePattern = null
+    if (event.name === 'run_start') this.#started = true
     const recorder = this.#recorder
     if (recorder === null) return
+    // Every test of the file is known by now, skipped and filtered ones included.
+    if (event.name === 'run_start' && this.#file !== null && state?.rootDescribeBlock) {
+      const tests = testsIn(state.rootDescribeBlock)
+      recorder.declared(
+        this.#file,
+        tests.map((entry) => entry.title),
+        tests.flatMap((entry) => (entry.skipped ? [entry.title] : [])),
+      )
+    }
     const test = event.test
     if (event.name === 'test_start') {
       // A statically skipped or todo test opens no window: there is nothing to
@@ -171,7 +229,9 @@ class CbdEnvironment extends TestEnvironment {
       this.#open -= 1
       const title = titleOf(test)
       if (title === null) return
-      recorder.testEnd(title, statusOf(test))
+      const status = statusOf(test)
+      if (status === 'failed') this.#failed = true
+      recorder.testEnd(title, status)
     }
   }
 }
@@ -193,6 +253,13 @@ function absolute(file: string | null): string | null {
   } catch {
     return file
   }
+}
+
+/** Whether `CBD_SELECTION` names this test file to be run whole. */
+function selectedWhole(file: string | null, path: string | undefined): boolean {
+  if (file === null || path === undefined) return false
+  const { files } = JSON.parse(readFileSync(path, 'utf8')) as { files?: string[] }
+  return files?.some((named) => absolute(named) === file) ?? false
 }
 
 export = CbdEnvironment

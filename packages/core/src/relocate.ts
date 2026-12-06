@@ -59,7 +59,7 @@ function canonical(file: string): string {
  * gives up the speedup. `to` must keep agreeing with the repo root `changesSince`
  * was handed, so it is not touched.
  */
-function canonicalRules(rules: readonly RelocationRule[]): RelocationRule[] {
+export function canonicalRules(rules: readonly RelocationRule[]): RelocationRule[] {
   return rules.map((rule) => ({ ...rule, from: canonicalPath(rule.from) }))
 }
 

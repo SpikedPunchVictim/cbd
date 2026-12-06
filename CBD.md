@@ -294,6 +294,15 @@ Input: one `RawSnapshot` per source. Output: `Touches` — a set of `(file, func
    copy is the same tree — and is applied after a map has already done the work. Order is map →
    relocate → include/exclude. A rule assumes the copy was built from the checkout; a stale copy
    over-selects, which is the acceptable direction.
+
+   Each shard header records the rules in force where it was recorded, and the build applies them to
+   that shard (before any given to the build), so lanes running different copies build together. If
+   the map still holds executed code at a path git ignores (a copy no rule covers, generated code),
+   no diff can report a change to it: the build marks the tests that ran it `opaque`, selecting them
+   on every in-scope change, and names the files (`BuildResult.unseenCode`). Executed code outside the
+   repository is treated the same way (a linked sibling package, a deployed copy), except under the
+   temp directory, where it is mostly modules a test wrote for itself; a copy placed there needs a
+   relocation rule.
 4. **Name the function stably.** The key must survive edits elsewhere in the file, so it is not a
    line number. Use `name@ordinal`: the function's name (V8's `functionName`, or the nearest
    enclosing named function plus `>anon`) plus its ordinal among same-named functions in that file.
@@ -442,7 +451,22 @@ read, and a version 2 header carrying a group record is refused.
   `cbd build` (and by `cbd collect`, which builds in the same process). A missing rule
   makes a path unknown, which escalates to `mode: all`; it never under-selects.
 - A shard with no `end` record was interrupted: `cbd build` refuses it unless `--partial`, and says so.
-- A shard from a dirty tree is accepted but its map is marked `dirty`; selection warns.
+- A shard from a tree dirty in files the tests did not touch is accepted, and its map is marked
+  `dirty`; selection warns. Where a differing file is one the tests ran, loaded, read or listed (anywhere under a listed directory),
+  `build` refuses with `DirtyRecordingError` and writes nothing: line numbers and behaviour are those
+  of bytes the commit does not hold, and a reverted edit shows in no diff. "Differing" is measured
+  against the map's commit, so a commit made between recording and building does not hide an edit.
+  The same refusal covers a read joined to its source by a source map or projection, a `package.json`
+  beside code that ran, a symlink standing for a file or directory that ran, a submodule or nested
+  repository with edits, and a tracked file read during the run that no longer holds the bytes of
+  any read (the shard's `readStamps` record carries a SHA-1 per version of each file the process
+  read, up to 8 MiB, a new one whenever its size, mtime or inode moved between reads, so a rewrite
+  that keeps all three, or lands between two reads, goes unseen; every file named
+  there counts as read, inside a test window or not). A file the process itself writes through `fs`
+  is compared by the versions read before its first write only, so a test may swap a fixture and put
+  it back; a write from a child process is not seen, and a fixture one rewrites is refused. Reads
+  made in a service are not fingerprinted.
+  A failing `git status` is an error, not a clean tree.
 
 ---
 
@@ -451,6 +475,12 @@ read, and a version 2 header carrying a group record is refused.
 An adapter's whole job: compute a test identity, call the Recorder at the right moments, and keep
 every per-test handler synchronous — in a framework that does not await its events, a handler that
 awaits would take coverage after the next test has started. Target size: 100–200 lines each.
+
+**The run's variables stay with the run.** In the process that runs the tests, an adapter moves
+`CBD_SHARD` and `CBD_SELECTION` out of `process.env` (`holdRunVariables`, read back with
+`runVariable`). A runner that a test starts would otherwise narrow itself to the outer run's titles,
+run nothing and exit `0`, and write into the outer recording. A process that only passes them on to
+its workers keeps them.
 
 **The contract (version 1).** Every adapter reports the same three things, and the rest of the
 toolchain consumes only those:
@@ -491,7 +521,15 @@ Only the call is seen; the child's work is not. `CBD_TRACK_PROCESSES=0` turns th
 
 `cbd collect` writes the v2 selection file `{ "version": 2, "tests": [{ id, file, title, … }] }`;
 a v1 `{ "titles": [...] }` file is still read, so an adapter and a CLI do not have to upgrade
-together. `ADAPTER_CONTRACT_VERSION` is exported from the package root and the adapter entry, and
+together.
+
+Under `testFilePolicy: 'file'` a selection can name whole test files. The file is then
+`{ "version": 3, "selected": [...], "files": [...] }`, and an adapter must run every test in each of
+`files`, whatever its title (`readSelectionPlan`). The entries are not under `tests`, so a reader that
+filters by title alone refuses the file rather than skipping an added test; `readSelection` does the
+same. How each adapter does it: Vitest and node:test run such a file unfiltered; japa and mocha add the
+titles the file declared once it has loaded; mocha with `--parallel` and Jest run everything, since
+neither can be told a file. `ADAPTER_CONTRACT_VERSION` is exported from the package root and the adapter entry, and
 `cbd --version --format json` reports it.
 
 The contract is window-based, deliberately not `AsyncLocalStorage`-based: no supported runner lets
@@ -581,10 +619,12 @@ time; a missing one is a missed test.
 
 ### 7.2 node:test (`@spikedpunch/cbd-node-test`)
 
-**Implemented.** One preload:
+**Implemented.** A preload and a reporter:
 
 ```sh
-node --import @spikedpunch/cbd-node-test/register --test
+node --import @spikedpunch/cbd-node-test/register --test \
+  --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
 ```
 
 With `CBD_SHARD` unset the preload is inert for recording, so the flag can be committed. node:test
@@ -611,18 +651,13 @@ already set is left alone, with a warning: running more tests than selected is t
 `--test-isolation=none` cannot re-execute a child or record per file, so the adapter warns and
 records nothing (the old map stands; a changed file escalates).
 
-A selection that matches no test filters out every test and `node --test` exits 0, so the run should
-also use the reporter `@spikedpunch/cbd-node-test/reporter`. The parent runner never loads the
-preload, so the check is a reporter, which does run there: with `CBD_SELECTION` set and no test passed
-or failed (suites, skipped tests and the runner's per-file entries do not count), it writes a message
-to stderr and sets a failing exit code. A custom reporter replaces the default one, so keep the normal
-output with `spec`:
-
-```sh
-node --import @spikedpunch/cbd-node-test/register --test \
-  --test-reporter=spec --test-reporter-destination=stdout \
-  --test-reporter=@spikedpunch/cbd-node-test/reporter --test-reporter-destination=stderr
-```
+The reporter is required to record. A failing `before` hook cancels tests without calling any hook
+in the child, so only the parent runner's events name them; the reporter writes them to a shard of
+their own as failed. Loading it sets a variable the children inherit, and the preload records nothing
+without it. It also fails a selected run in which nothing ran: a selection that matches no test
+filters out every test and `node --test` exits 0, so with `CBD_SELECTION` set and no test passed or
+failed (suites, skipped tests and the runner's per-file entries do not count) it writes a message to
+stderr and sets a failing exit code. A custom reporter replaces the default one, hence `spec`.
 
 ### 7.3 Vitest (`@spikedpunch/cbd-vitest`)
 
@@ -731,9 +766,9 @@ and warn.
 suite — so an unbounded `.cbd/shards` grows by that much per run. `cbd gc --keep <n>` keeps the
 newest `n` runs of shards (a run's per-test-file shards are kept or removed together, aged by the
 newest file) and the newest `n` maps (default 10, ordered by mtime rather than by name) and
-removes the rest. It always keeps the map `select` would read, which can be older than the newest
-`n` when another branch has recorded since; deleting it would turn a working selection into "no
-map". Only files directly in `shards/` and commit-named directories holding a `map.json` directly in `maps/` are candidates, so a
+removes the rest. It always keeps the map `select` would read from this checkout and from every
+local branch and worktree head, which can be older than the newest `n` when another branch has
+recorded since; deleting it would turn a working selection into "no map". Only files directly in `shards/` and commit-named directories holding a `map.json` directly in `maps/` are candidates, so a
 scratch file beside them is never touched.
 
 ### 8.2 Which changes
@@ -764,20 +799,25 @@ source changes.
 | a changed file matches `alwaysAll` globs (lockfile, `package.json`, test config, `tsconfig*`, migrations — user-configured) | `mode: all`, reason names the file |
 | a changed `package.json` (a resolution file: Node reads it outside the tracked fs API, so the map has no read edge for it) | the tests that touched or loaded a file under its directory — the package's importers — with reason `resolution`; `mode: all` when the map has no evidence under that directory, when its only evidence is the `@between` bucket, or when every evidence file is under it (the root `package.json`). Claimed regardless of `include`, since `exports`/`main` decides what an importer loads |
 | a changed file is touched only by `@load` or `@teardown` (startup code, global setup) | `mode: all` |
-| a changed file is a test file (it defines tests the map knows, or is a helper that statically contains a registration call) | select the tests the map knows in that file and **warn that an added test cannot be named** (`testFilePolicy: 'known'`, the default); `'all'` forces the suite; a new test file the map has never seen → all |
+| a changed file is a test file (it defines tests the map knows, or is a helper that statically contains a registration call) | select the tests the map knows in that file and **warn that an added test cannot be named** (`testFilePolicy: 'known'`, the default); `'file'` also lists the file in `files`, and the runner runs every test in it; `'all'` forces the suite; a new test file the map has never seen → all |
 | a changed file is in the map, and a hunk intersects a mapped function's line range | the tests that touched that function |
 | a changed file is in the map, and a hunk has **any line** outside every function (imports, top-level constants, class field initializers) | every test that touched the file, **plus every test in the process that evaluated the module body** (`@load`/`@teardown`); `mode: all` when the map has no such attribution |
 | a changed function in the map **also executed at load** (its key is in `@load`) | its tests, **plus every test in the process that loaded the module** (`@load` observers); `mode: all` when the map has no such attribution. `@teardown` is excluded: it runs after the tests and cannot feed them |
 | a changed file a test **read**, or an entry **added, deleted, renamed, copied or retyped** under a directory a test **listed** | the tests that read it or listed the directory, with reason `read`; composes with the function and test-file rules. Editing the **contents** of an entry that is already listed does not reach the lister — that dependency is `reads` (in-process) or `recordOpaque` (a spawned scan), and the listing still counts as an answer so the file does not escalate as never-seen. A **code file** (`.ts .tsx .js .jsx .mjs .cjs .mts .cts .vue .svelte .astro`) the map never saw is **not** answered by a read: it reaches the never-seen rule below, and the read reason is kept |
+| a changed **non-code** file was read, or an entry added under a directory listed, **while a spec file was importing** | `mode: all`, reason `load-read`: the file can define tests no map knows. `testFilePolicy` does not apply |
 | a test declared an **opaque** dependency (`recordOpaque`) and any in-scope file changed | that test is selected, with reason `opaque` |
 | a changed file — or anything under a changed directory — is marked `partial` by an incremental map | `mode: all`, reason `partial` — the evidence could not be carried |
 | a changed file is in the map but no test touched it | nothing selected; reported as `untested` |
-| a changed file was **never seen** by the map and matches `include` | `mode: all` by default (`unknownPolicy: 'all' \| 'ignore' \| 'file-importers'`); `unknownPolicyFor` can override per glob |
+| a changed file was **never seen** by the map and matches `include` | `mode: all` by default (`unknownPolicy: 'all' \| 'ignore'`); `unknownPolicyFor` can override per glob |
 | a deleted file in the map | every test that touched it; at least as strong as a module-scope edit, so a load or teardown file selects its observers and a `@between` file obeys `betweenPolicy`. A **renamed** file also counts its old path as deleted (a copy keeps its source and does not) |
 | a file touched by `@between` only | its tests cannot be known; `mode: all` by default (`betweenPolicy`) |
 | a change matches an `alwaysSelect` entry's `when`, or the entry has no `when` | the named tests are added, with reason `always`; an entry the map cannot resolve forces `mode: all` and warns |
 | a changed file is outside `include` and no rule claims it | ignored, and named in `selection.ignored` |
-| the map is `dirty` or older than `maxAgeCommits` | the selection carries a warning; `--strict` makes it `mode: all` |
+| the map is `dirty` or older than `maxAgeCommits` | the selection carries a warning with a code; `--strict` makes it `mode: all` unless `--allow` names every code |
+| a test failed, or was due in a partial update and did not run (`nonGreen`) | it is in every subset, whatever changed, until a recording shows it passing; it is dropped when its test file is deleted or its spec no longer declares it. A missing file that git ignores may only be unbuilt: it is deleted when the diff deleted a file of its name and none of that name is left |
+| `refresh: <n>` is set and a change is in scope | up to `n` carried tests with the oldest evidence are added, reason `refresh`; one that does not run is not owed |
+| a test file was recorded only partway (`build --partial`) | the whole file runs on any in-scope change, reason `unfinished`, until a complete recording |
+| the map is `maxUpdates` or more partial updates from a full build, or the last full build is more than `maxFullAgeCommits` commits old | `mode: all`, reason `chain-expired`, with or without `strict`. A carried map records `carried.depth`, `fullBase` and `fullBuiltAt`; "full" means every test of the base ran again (or no longer exists), not how the build was invoked. A chain without these facts is past any limit |
 
 A **pure insertion** has no old-side line range — git writes it as `@@ -N,0 +M,K @@` — so it cannot
 be a hunk at all. It is carried separately as an insertion point: content inserted strictly inside a
@@ -806,8 +846,15 @@ A **changed config file** forces `mode: all` before `include` is consulted. The 
 the old `include`, `alwaysAll`, `alwaysSelect` and policies, so it cannot answer for a selection
 whose rules have changed; the file is often outside `include`, and reporting it as merely ignored
 was wrong (`cbd-73r.3`). The comparison follows real paths (a symlinked or differently-cased config
-is the same file), and a config outside `--root` is checked with a targeted git query because the
-relative diff cannot see it.
+is the same file), and a config outside `--root` is checked with a targeted git query against the
+map's commit.
+
+**The diff covers the repository, not only `--root`.** A project root in a monorepo imports sibling
+packages, and their paths are in the map. A change outside the root counts when the map connects to
+it: a file it has evidence for, anything in a sibling directory it has evidence under (a new file
+there, or its `package.json`), and a dependency manifest or lockfile in a directory above the root.
+Everything else is another project's change and is left out. An `include` is relative to the root,
+so a sibling it does not name stays out of scope.
 
 **Reads are a dependency without execution.** A test that greps a source file, lists a directory or
 runs `tsc` over a declaration executes none of it, so coverage has no edge to draw. The adapters
@@ -821,6 +868,10 @@ of an entry that is already listed is not a listing change: the set of names is 
 reader of the contents is `reads` (in-process) or `recordOpaque` (a spawned scan, which cbd cannot
 see for a named file either). Directories are kept even when they do not match `include`, because a
 new entry under them might.
+
+Node's module loader is not a reader of code. Some Node versions load modules through the public
+`fs`; a JavaScript or TypeScript read whose caller is `node:internal/modules` is skipped, because
+executed code is coverage's to answer. Imported JSON and other data stay reads.
 
 A read the adapter could not pin to a spec (a one-process suite's import phase) belongs to every
 test in its shard. The map stores it once, as a `readGroups` entry `{ tests, reads, dirReads }`
@@ -869,11 +920,17 @@ marked `partial`; a later change to a partial file, or to anything under a parti
 incremental builds: a later run cannot heal a test that is absent from the map, because there is no
 window to re-record. A dropped test that declared an opaque dependency keeps that declaration with no
 evidence attached — its stale ranges and reads still go — so any in-scope change continues to select
-it. The map's `@load`/`@between`/`@teardown`
-buckets and its per-shard load attribution are not carried: they describe processes that no longer
-exist at the new commit, so a module-scope change in a load-reached file also escalates. The trade is
-explicit: a select-mode recording keeps the map usable for every file it could not touch, and never
-answers a moved line with the old tests.
+it. The earlier map's `@load`/`@between`/`@teardown`
+buckets and its per-shard load attribution are carried for the tests that are carried: a function that
+ran while modules loaded still selects the tests that loaded it. They are carried for the tests run
+again too, and for new tests sharing their process now, as are shard-wide reads: a run narrowed to some
+spec files never loads the others, which a full run would. So an incremental map only gains observers
+until a full build. A bucket reference whose function the
+change overlaps is replaced by what this run saw, and the file is marked `partial` when the run did not
+load it. A file loaded by a test that was dropped, is not owed and was not removed is marked
+`partial` too, since that test can no longer be named as an observer. The trade is explicit: a
+select-mode recording keeps the map usable for every file it could not touch, and never answers a
+moved line with the old tests.
 
 A **changed test file** can *add* a test the map cannot name, so the selection says what it cannot
 answer: it selects the tests the map knows in that file and **warns** that a newly added one will not
@@ -881,7 +938,14 @@ run (`cbd-81h.2`; the replay found a commit adding 18 tests to two known spec fi
 unselectable). `testFilePolicy: 'all'` is the opt-in that pays for the gap with a full run. `known`
 is the default because spec edits are the ordinary way this repository's commits land — **53 of the
 79** measured commits in one week and **140 of 253** in one month touch a stores spec, so `all`
-would make nearly every run full and give up the tool's benefit. The gap is reported, not hidden:
+would make nearly every run full and give up the tool's benefit. `'file'` sits between them: the
+changed test file runs whole, so an added test runs and nothing else is added to the selection (§7).
+
+An incremental build also **owes** any test a run declared, did not skip, and no map has a result
+for. Without that, a test left out by `known` would never enter a map that is kept by partial runs,
+and no later change would select it. A runner that declares nothing (`node:test`) cannot be covered
+this way.
+Under `known` the gap is reported, not hidden:
 `select` warns, and `verify`/the replay report an unnameable test as `newTests` rather than as a
 miss.
 
@@ -948,7 +1012,10 @@ source functions, so the printed source of every enum, non-ambient namespace, st
 appended to the compared text: an edit in one is always "changed". A real source IIFE is a source
 function, so its body edit is the function rule's to catch (a changed function that ran at load
 selects its load observers). `emitCheck` compares `transpileModule` output, which matches a
-transpile-only runner exactly; with a type-checked emit (ts-node without `transpileOnly`, `tsc`) a
+transpile-only runner that uses TypeScript's own emit exactly. Node's built-in type stripping is
+not that, and neither is tsx, which is esbuild: `transpileModule` drops an import whose bindings are
+unused, while Node's type stripping keeps it and runs the module. Do not enable the check where tests
+run that way. With a type-checked emit (ts-node without `transpileOnly`, `tsc`) a
 const enum's members are inlined into importing files, so any changed `const enum` or
 `declare const enum` is "changed" by escalation.
 
@@ -1055,9 +1122,9 @@ entry's imports run (§7.1), so those files are in the map.
 
 A **never seen** file is the important case: a TypeScript file containing only types, a `const enum`
 that the compiler inlines into its users, a SQL file, a JSON fixture read with `fs`, an environment
-default. V8 cannot see any of them. `unknownPolicy: 'all'` is the safe default;
-`'file-importers'` (select the tests touching any file that imports the changed file, from a static
-import scan) is the useful middle ground and comes after v1.
+default. V8 cannot see any of them. `unknownPolicy: 'all'` is the safe default and `'ignore'` the
+only other value. Selecting the tests that touched an importer of the changed file, from a static
+import scan, would be a middle ground; it is not built.
 
 ### 8.4 Selection output
 
@@ -1066,6 +1133,7 @@ export interface Selection {
   mode: 'subset' | 'all'
   reasons: Reason[]                    // why each test is in, or why the answer is "all"
   tests: TestId[]                      // empty when mode is 'all'
+  files?: string[]                     // test files to run whole (testFilePolicy 'file')
   unmapped: string[]                   // changed files the map could not answer for
   untested: string[]                   // changed files the map knows no test reaches
   ignored: string[]                    // changed files outside include, and not claimed by a rule
@@ -1078,8 +1146,16 @@ export type Reason =
   | { kind: 'read'; file: string; tests: number[] }
   | { kind: 'resolution'; file: string; tests: number[] }
   | { kind: 'always'; tests: number[] }
-  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'always-unknown' | 'config-changed' | 'resolution'; file?: string }
+  | { kind: 'all'; why: 'always-all' | 'load' | 'unknown-file' | 'between' | 'stale-map' | 'no-map' | 'test-file' | 'load-read' | 'chain-expired' | 'always-unknown' | 'config-changed' | 'resolution' | 'nothing-to-name'; file?: string }
 ```
+
+**Splitting a subset over jobs.** `select({ split: { index, total } })` (`--split <i>/<n>`) narrows
+the answer to one job's share: whole test files, assigned heaviest first to the lightest job by the
+map's recorded durations (a test without one counts as the average). Paths are taken relative to the
+root, so two checkouts of one commit divide alike. The result carries `splitKey`, a short hash of the
+number of jobs and of every file's weight: jobs that divided the same work the same way agree on it,
+and nothing else in the answer can show that they did not. `--split-key <key>` makes a job whose key
+differs exit `1` and write no selection. A share can be empty. `all` is not split and has no key.
 
 ### 8.5 Other queries
 
@@ -1160,7 +1236,7 @@ cbd collect [--target <host:port|ws://url> [--allow-remote]] -- <test command>
 cbd build [--commit <sha>] [--partial] [--gzip]
       merge shards for a commit into .cbd/maps/<commit>
 
-cbd select [--since <ref>] [--worktree] [--strict] [--format json|lines|japa-args|vitest-args|jest-args]
+cbd select [--since <ref>] [--worktree] [--strict [--allow <code>]] [--format json|lines|japa-args|vitest-args|jest-args]
       print the selection; exit 0 for a subset, 3 for "all", so scripts can branch on it
 
 cbd explain <file>[:<line>]         which tests reach this, and through which functions
@@ -1169,6 +1245,11 @@ cbd reaches <test-title> <file>[:<line>] [--file <test-file>]
 cbd stats [--commit <sha>]
 cbd verify --since <ref> -- <full test command>
       run the full suite, then report every failing test the selection would have skipped (a miss)
+cbd select --commit <a> --against <b>   what two maps choose for one change
+cbd doctor [--commit <sha>]             what stands between the map and a narrow answer
+cbd begin / run / finish            one selection and one map over several commands
+cbd update --suite <name>=<glob,...> ... -- <command with {suite}>
+      begin, one run per suite that has a selected test, and finish
 cbd gc [--keep <n>]                 prune old shards and maps
 cbd mcp                             start the MCP server (stdio)
 ```
@@ -1176,12 +1257,20 @@ cbd mcp                             start the MCP server (stdio)
 Output follows one rule: **quiet by default, JSON on request.** A human or an agent gets one line
 per question; `--format json` gives everything.
 
-Implemented today: `build`, `select`, `explain`, `stats`, `collect` and `gc`, in
-`@spikedpunch/cbd-cli`. `reaches`, `verify` and `mcp` are not built yet, and the argument
+Implemented today: `build`, `select`, `explain`, `reaches`, `stats`, `verify`, `collect`, `begin`,
+`run`, `finish`, `update`, `doctor` and `gc`, in `@spikedpunch/cbd-cli`. `mcp` is not built yet, and the argument
 formats below `json` are not implemented either — selection reaches japa through the plugin and
 mocha through `auto`, not through `--tests` (see §7.1, §7.5). `collect` resolves the selection before it spawns the suite and passes
 the subset as a file named by `CBD_SELECTION`; a runner that does not read it runs the full suite,
 which is safe over-selection rather than a miss.
+
+`cbd update` keeps a map current without a full run. The suites are given on the command line, each
+as a name and the globs of its test files, with one command template. It runs them one after another,
+only those with a selected test, edited test files whole (`testFilePolicy` `known` is read as
+`file`), and every suite for `all`. It stops before running anything when it could not answer
+safely: an uncommitted file (under the root, or outside it and run by the map), a test file the map
+knows that no suite claims while the answer is `all`, or selected tests of which none is in a suite.
+A session replaced by a second `begin` or `update` stops without building.
 
 ### 9.3 Configuration — `cbd.config.json` at the repo root, committed
 
@@ -1223,6 +1312,11 @@ selector does not implement, is an error rather than a silent fallback. `granula
 union); an adapter with no group boundary warns and records per test rather than collapsing the
 run into one window.
 
+`fastRecording` (opt-in) records chosen tests with `callCount: false`, which lets V8 optimize the
+code under test. V8 then reports a function once and may inline it afterwards, so a window is only
+complete if coverage was restarted (`stopPreciseCoverage`, `startPreciseCoverage`) at the take that
+opened it. The in-process source does that whenever the window it closes or opens is yes/no.
+
 ### 9.4 Library use
 
 ```ts
@@ -1260,6 +1354,7 @@ already has a map and a diff. The adapter seam (`Recorder`, the sources, `parseS
 | risk | effect | mitigation |
 |---|---|---|
 | **Background work bleeds across tests** (an outbox poller, a timer, a request still in flight) | code credited to the wrong test, or to none | request-id correlation (ADR-0008) credits a request to the test that sent it, even when it finishes later; `takeAtStart` moves leftovers to `@between`; `settleMs`; `betweenPolicy: all`; `stats` reports the bucket's size so you know how big the problem is |
+| **Tests whose path varies** (unseeded random input, the clock, retries, cache state) | a function the recorded run did not execute is not linked to the test, so a change there **misses** it | not detectable from one recording; seed the input, or list the test in `alwaysSelect` with no `when`; `collect --repeat` with `build --variance` finds links that differ between runs |
 | **Tests that depend on order** | a test touches code only because an earlier test left state behind | coverage still records what really ran in that order; a reordered run can differ, so `verify` should run in the CI order |
 | **Under-selection** (a real failure skipped) | the expensive failure | safe defaults (unknown → all, `@load` → all), `alwaysAll`, maps checked for age, `cbd verify` measures misses, and full runs still gate merges |
 | **Overhead of precise coverage and the inspector** | slower collection runs | collection is occasional; the take cost is V8 walking every loaded function (~13 ms at VS Code's size), so only fewer takes help; `granularity: 'group'` takes once per runner group instead of twice per test — 32,039 takes became ~1,349 on the `vs/platform` scope |

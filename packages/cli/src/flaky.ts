@@ -109,6 +109,8 @@ function opaqueTests(map: CoverageMap): Set<number> {
 function outcomesOf(map: CoverageMap): Array<{ test: TestEntry; index: number }> {
   const out = map.tests.map((test, index) => ({ test, index }))
   for (const entry of map.nonGreen ?? []) {
+    // Carried forward, not re-run: no outcome was observed at this commit.
+    if (entry.carried === true) continue
     out.push({
       test: {
         title: entry.title,
@@ -167,6 +169,7 @@ export function findFlaky(options: FlakyOptions): FlakyResult {
           since: before.commit,
           to: after.commit,
           worktree: false,
+          outsideRoot: true,
         }).map((change) => resolve(options.root, change.path)),
       )
     } catch {

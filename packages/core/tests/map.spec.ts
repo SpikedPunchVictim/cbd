@@ -32,6 +32,7 @@ import {
   testsReading,
   relocateRange,
   type CoverageMap,
+  type LinkVariance,
 } from '../src/map.js'
 import type { ResolvedShard, ResolvedTest } from '../src/resolve.js'
 import type { ShardHeader, ShardRecord, TouchRef } from '../src/shard.js'
@@ -113,6 +114,27 @@ test('many tests sharing many functions merge in linear time', () => {
   const elapsed = performance.now() - started
   assert.equal(map.files[A]!['fn0@0']!.tests.length, 16000)
   assert.ok(elapsed < 750, `merging took ${String(Math.round(elapsed))} ms`)
+})
+
+test('variance names the links a test had in only some of its recordings', () => {
+  const add = ref(A, 'add@0', 1, 3)
+  const sub = ref(A, 'sub@0', 5, 7)
+  const served = ref(B, 'serve@0', 1, 3)
+  let report: LinkVariance | undefined
+  mergeShards(
+    [
+      shard('run1', [testRecord('adds', [add, sub]), testRecord('once', [add])]),
+      // A service's evidence is compared with a service's, not with the runner's.
+      shard('run1.service', [{ ...testRecord('adds', [served]), attributed: true }]),
+      shard('run2', [testRecord('adds', [add])]),
+      shard('run2.service', [{ ...testRecord('adds', [served]), attributed: true }]),
+    ],
+    { commit: 'c0ffee', onVariance: (found) => (report = found) },
+  )
+  assert.deepEqual(report, {
+    compared: 1,
+    links: [{ test: { file: null, title: 'adds' }, file: A, function: 'sub@0', seen: 1, of: 2 }],
+  })
 })
 
 // A failed test's window is not trustworthy, so it earns no touches and no entry
@@ -536,7 +558,7 @@ test('carryMap keeps a read dependency when the read file changed', () => {
 test('the map records which shards produced it', () => {
   const map = mergeShards([shard('one.jsonl', [])], { commit: 'c0ffee' })
   assert.deepEqual(map.shards, ['one.jsonl'])
-  assert.equal(map.version, 2)
+  assert.equal(map.version, 3)
   assert.equal(map.commit, 'c0ffee')
 })
 
@@ -619,7 +641,13 @@ test('carryMap carries untouched tests and marks what it could not', () => {
 
   const carried = carryMap(base, next, new Set([A]))
   assert.deepEqual(carried.tests.map((test) => test.title), ['adds', 'other'])
-  assert.deepEqual(carried.carried, { base: 'c0ffee', tests: 1 })
+  assert.deepEqual(carried.carried, {
+    base: 'c0ffee',
+    tests: 1,
+    depth: 1,
+    fullBase: 'c0ffee',
+    fullBuiltAt: 'T1',
+  })
   // The dropped test's evidence is poisoned, not guessed at: the file it used,
   // the data it read, and the spec it lived in.
   assert.deepEqual(carried.partial, [A, DATA, '/repo/tests/a.spec.ts'].sort())
@@ -629,6 +657,35 @@ test('carryMap carries untouched tests and marks what it could not', () => {
   assert.ok(carried.shards.includes('carried:c0ffee'))
   // Buckets belong to the new run only; the old process is gone.
   assert.deepEqual(carried.load, [])
+})
+
+test('a file loaded by a test the new map cannot name is poisoned', () => {
+  const SPEC = '/repo/tests/a.spec.ts'
+  const LOADED = '/repo/src/loaded.ts'
+  // `drops` touched A, which changed, and nothing says it is owed. `stays` shared
+  // its process, so the load evidence still has an observer, but not `drops`.
+  const base = mergeShards(
+    [
+      shard(
+        's1',
+        [
+          { ...testRecord('drops', [ref(A, 'add@0', 1, 3)]), file: SPEC },
+          { ...testRecord('stays', []), file: '/repo/tests/b.spec.ts' },
+        ],
+        { load: [ref(LOADED, 'init@0', 1, 2)] },
+      ),
+    ],
+    { commit: 'c0ffee', builtAt: 'T1' },
+  )
+  const next = mergeShards([shard('s2', [])], { commit: 'beef', builtAt: 'T2' })
+
+  const unnamed = carryMap(base, next, new Set([A]))
+  assert.ok(unnamed.partial?.includes(LOADED))
+
+  // Owed, it is selected whatever changes, so the loaded file keeps its narrow answer.
+  const owed = carryMap(base, next, new Set([A]), undefined, new Set([0]))
+  assert.deepEqual(owed.nonGreen?.map((test) => test.title), ['drops'])
+  assert.ok(!owed.partial?.includes(LOADED))
 })
 
 test('a later incremental build keeps the partial files an earlier one admitted', () => {
@@ -664,6 +721,32 @@ test('a later incremental build keeps the partial files an earlier one admitted'
   const answer = select(third, [{ path: DATA, status: 'M', hunks: [] }])
   assert.equal(answer.mode, 'all')
   assert.ok(answer.reasons.some((reason) => reason.kind === 'all' && reason.why === 'partial'))
+})
+
+test('a re-recorded test keeps the mark its earlier process gave every test in it', () => {
+  const SPEC_A = '/repo/tests/a.spec.ts'
+  const SPEC_B = '/repo/tests/b.spec.ts'
+  const base = mergeShards(
+    [
+      shard(
+        's1',
+        [
+          { ...testRecord('a', [ref(A, 'add@0', 1, 3)]), file: SPEC_A },
+          { ...testRecord('b', [ref(B, 'b@0', 1, 2)]), file: SPEC_B },
+        ],
+        { loadReads: [{ file: null, reads: [], dirReads: [], opaque: ['hook spawns a tool'] }] },
+      ),
+    ],
+    { commit: 'c0ffee', builtAt: 'T1' },
+  )
+  // A narrowed run records only `a`, in a process that never ran the hook.
+  const next = mergeShards(
+    [shard('s2', [{ ...testRecord('a', [ref(A, 'add@0', 1, 3)]), file: SPEC_A }])],
+    { commit: 'beef', builtAt: 'T2' },
+  )
+  const carried = carryMap(base, next, new Set())
+  const marked = (carried.opaque?.['hook spawns a tool'] ?? []).map((index) => carried.tests[index]!.title).sort()
+  assert.deepEqual(marked, ['a', 'b'])
 })
 
 test('a dropped opaque test keeps its marker instead of vanishing', () => {
@@ -1434,10 +1517,11 @@ test('carryMap: a group member re-recorded by the new build is not poison', () =
   const next = mergeShards([shard('s2', [testRecord('same', [])])], { commit: 'n', builtAt: 'T2' })
   const carried = carryMap(base, next, new Set())
   assert.equal(carried.partial, undefined)
-  assert.deepEqual(testsReading(carried, '/repo/data.json'), [1])
+  // Both: this run may simply not have loaded whatever read it.
+  assert.deepEqual(testsReading(carried, '/repo/data.json'), [0, 1])
 })
 
-test('group paths are stored relative and resolved on load; the version is 2', () => {
+test('group paths are stored relative and resolved on load; the version is 3', () => {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-map-groups-')))
   try {
     const data = join(root, 'data.json')
@@ -1454,7 +1538,7 @@ test('group paths are stored relative and resolved on load; the version is 2', (
       version: number
       readGroups: Array<{ tests: number[]; reads: string[]; dirReads: string[] }>
     }
-    assert.equal(stored.version, 2)
+    assert.equal(stored.version, 3)
     assert.deepEqual(stored.readGroups, [{ tests: [0, 1], reads: ['data.json'], dirReads: ['specs'] }])
     const loaded = loadMap(root, 'c0ffee')
     assert.deepEqual(testsReading(loaded.map, data), [0, 1])
@@ -1463,16 +1547,37 @@ test('group paths are stored relative and resolved on load; the version is 2', (
   }
 })
 
-test('loadMap still reads a version 1 map and refuses a newer one', () => {
+test('loadMap refuses a map from before 1.0.0 and a newer one', () => {
   const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-map-version-')))
   try {
     const built = mergeShards([shard('s1', [testRecord('a', [])])], { commit: 'c0ffee' })
-    for (const [version, ok] of [[1, true], [3, false]] as const) {
+    for (const version of [2, 4]) {
       saveMap(root, { ...built, version })
-      if (ok) loadMap(root, 'c0ffee')
-      else assert.throws(() => loadMap(root, 'c0ffee'), /version 3/)
+      assert.throws(() => loadMap(root, 'c0ffee'), new RegExp(`version ${String(version)}, expected 3`))
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('carryMap keeps a failed test owed until a run reports it', () => {
+  const build = (commit: string, status?: 'passed' | 'failed') =>
+    mergeShards(
+      [shard('s', status === undefined ? [] : [testRecord('breaks', [ref(A, 'add@0', 1, 3)], status)])],
+      { commit },
+    )
+  const green = build('c1', 'passed')
+
+  const failedAgain = carryMap(green, build('c2', 'failed'), new Set())
+  assert.deepEqual(failedAgain.tests, [], 'the stale green entry is not carried')
+  assert.deepEqual(failedAgain.nonGreen, [{ file: null, title: 'breaks' }])
+  assert.equal(failedAgain.partial, undefined, 'it is selected by name, so no file is poisoned')
+
+  const notRun = carryMap(failedAgain, build('c3'), new Set())
+  assert.deepEqual(notRun.nonGreen, [{ file: null, title: 'breaks', carried: true }])
+  assert.deepEqual(select(notRun, []).owed, notRun.nonGreen)
+
+  const fixed = carryMap(notRun, build('c4', 'passed'), new Set())
+  assert.equal(fixed.nonGreen, undefined)
+  assert.equal(select(fixed, []).owed, undefined)
 })

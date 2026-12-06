@@ -24,7 +24,13 @@ import { intersects, type Change, type LineRange } from './changes.js'
 import { testId } from './contract.js'
 import { hashEnvValue } from './env.js'
 import { matchesAnyGlob } from './glob.js'
-import { testsListing, testsReading, type CoverageMap, type FunctionEntry } from './map.js'
+import {
+  testsListing,
+  testsReading,
+  type CoverageMap,
+  type FunctionEntry,
+  type NonGreenTest,
+} from './map.js'
 import type { TouchRef } from './shard.js'
 
 export type AllWhy =
@@ -35,11 +41,15 @@ export type AllWhy =
   | 'stale-map'
   | 'no-map'
   | 'test-file'
+  | 'load-read'
   | 'always-unknown'
   | 'config-changed'
   | 'resolution'
   | 'partial'
   | 'unhealthy'
+  | 'chain-expired'
+  /** Only whole files with no mapped test were selected: no runner filter says that. */
+  | 'nothing-to-name'
 
 export type Reason =
   | { kind: 'function'; file: string; fn: string; tests: number[] }
@@ -55,6 +65,10 @@ export type Reason =
   | { kind: 'env-changed'; keys: string[]; tests: number[] }
   | { kind: 'module-scope-unchanged'; file: string; typescript: string }
   | { kind: 'binding-read'; file: string; binding: string; typescript: string; tests: number[] }
+  /** Tests with the oldest evidence, added to keep the map fresh (`refresh`). */
+  | { kind: 'refresh'; tests: number[] }
+  /** A test file whose recording was cut short: the map may lack some of it. */
+  | { kind: 'unfinished'; file: string; tests: number[] }
   | { kind: 'all'; why: AllWhy; file?: string }
 
 /**
@@ -82,10 +96,43 @@ export interface MapInfo {
   distance: number
   dirty: boolean
   builtAt: string
+  /** Commits since the last build that ran every test; absent when unknown. */
+  fullDistance?: number
 }
 
 /** Extensions of files that execute code, so coverage should have seen them. */
 const CODE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|astro)$/i
+
+/** What a warning is about. Stable, unlike its message. */
+export const WARNING_CODES = [
+  'changed-test-file',
+  'ignored-by-policy',
+  'unknown-always-select',
+  'dirty-map',
+  'old-map',
+  'chain-expired',
+  'stale-policy',
+  'emit-check-skipped',
+] as const
+
+export type WarningCode = (typeof WARNING_CODES)[number]
+
+export interface SelectionWarning {
+  code: WarningCode
+  message: string
+  /** The changed file the warning is about, when it is about one. */
+  path?: string
+}
+
+/** What one changed path did to the selection. */
+export interface PathDisposition {
+  path: string
+  disposition: 'selected' | 'untested' | 'unchanged' | 'unmapped' | 'ignored' | 'all'
+  /** How many tests this path selected by itself. */
+  tests?: number
+  /** For `all`, why; for `ignored`, the rule. */
+  why?: AllWhy | 'include' | 'unknownPolicyFor' | 'whole-file'
+}
 
 export interface Selection {
   mode: 'subset' | 'all'
@@ -98,6 +145,18 @@ export interface Selection {
   reasons: Reason[]
   /** Indices into `map.tests`. Empty when `mode` is 'all'. */
   tests: number[]
+  /**
+   * Tests owed a run whatever changed (`map.nonGreen`): they failed, or were due
+   * and did not run. Named by identity, not by index. Absent when there are none
+   * or `mode` is 'all'.
+   */
+  owed?: NonGreenTest[]
+  /**
+   * Test files every test of which must run, including any the map has never
+   * seen. Present only under `testFilePolicy: 'file'`; a runner that filters by
+   * title alone must run everything instead.
+   */
+  files?: string[]
   /** Changed files the map could not answer for. */
   unmapped: string[]
   /** Changed files the map knows no test reaches. */
@@ -109,6 +168,10 @@ export interface Selection {
    */
   ignored: string[]
   warnings: string[]
+  /** `warnings` again, with codes, in the same order. */
+  warningDetails?: SelectionWarning[]
+  /** One entry for every changed path. Set by `createCbd`'s `select`. */
+  paths?: PathDisposition[]
   /**
    * Why an answer is wider than it could be (a proof not attempted). The answer is sound;
    * a caller that treats `warnings` as distrust should not treat these so. Absent when empty.
@@ -118,6 +181,8 @@ export interface Selection {
 }
 
 export interface SelectConfig {
+  /** Warning codes `strict` accepts without running everything. */
+  allow?: string[]
   include?: (path: string) => boolean
   alwaysAll?: string[]
   unknownPolicy?: 'all' | 'ignore'
@@ -141,10 +206,19 @@ export interface SelectConfig {
    * unnameable test as `newTests` rather than counting it as a miss. `all` is the
    * opt-in for a team that would rather pay the run than reason about the gap.
    */
-  testFilePolicy?: 'known' | 'all'
+  testFilePolicy?: 'known' | 'file' | 'all'
   /** Make a stale or dirty map force `mode: all` rather than merely warn. */
   strict?: boolean
   maxAgeCommits?: number
+  /** Answer `all` once this many partial updates separate the map from a full build. */
+  maxUpdates?: number
+  /**
+   * Add this many of the tests whose evidence is oldest to every selection that an
+   * in-scope change makes, so partial updates re-record the whole map over time.
+   */
+  refresh?: number
+  /** Answer `all` once the last full build is more than this many commits old. */
+  maxFullAgeCommits?: number
   /** Tests every matching subset must also run, for oracles that read sources as text. */
   alwaysSelect?: AlwaysSelectEntry[]
   /**
@@ -245,7 +319,7 @@ export interface EmitCheckEntry {
   typescript: string
 }
 
-const DEFAULT_TEST_FILES = [
+export const DEFAULT_TEST_FILES = [
   '**/*.spec.*',
   '**/*.test.*',
   '**/__tests__/**',
@@ -289,6 +363,8 @@ const IMPACT: Record<Reason['kind'], number> = {
   'shared-state': 6,
   'env-changed': 6,
   'module-scope-unchanged': 7,
+  unfinished: 3,
+  refresh: 8,
   'binding-read': 1,
   all: 7,
 }
@@ -441,7 +517,7 @@ function functionsHit(
 function testFileChange(
   path: string,
   testFiles: string[],
-  policy: 'known' | 'all',
+  policy: 'known' | 'file' | 'all',
   testsDefinedIn: (file: string) => number[],
   testsTouchingFile: (file: string) => number[],
   definesTests: (file: string) => boolean,
@@ -449,8 +525,9 @@ function testFileChange(
   forceAll: (why: AllWhy, file: string) => void,
   selected: Set<number>,
   reasons: Reason[],
-  warnings: string[],
+  warnings: SelectionWarning[],
   onLoadOnly: (path: string) => void,
+  wholeFiles: (tests: number[]) => void,
 ): boolean {
   if (matchesAnyGlob(path, testFiles) === null) return false
   const direct = testsDefinedIn(path)
@@ -478,12 +555,21 @@ function testFileChange(
   } else {
     for (const index of tests) selected.add(index)
     reasons.push({ kind: 'test-file', file: path, tests })
+    // The runner's own spelling of the file, which for compiled tests is the
+    // output the map recorded and not the source that changed.
+    if (policy === 'file') {
+      wholeFiles(tests)
+      return true
+    }
     // The one gap `known` accepts, said out loud. It cannot know whether this edit
     // added a test; a developer who did is the one person who needs to hear it.
-    warnings.push(
-      `${path} is a changed test file; a test it adds is not in the map and will not ` +
+    warnings.push({
+      code: 'changed-test-file',
+      path,
+      message:
+        `${path} is a changed test file; a test it adds is not in the map and will not ` +
         "be selected (testFilePolicy: 'all' runs everything)",
-    )
+    })
   }
   return true
 }
@@ -514,11 +600,12 @@ export function select(
   const definesTests = config.definesTests ?? ((): boolean => false)
 
   const reasons: Reason[] = []
+  const whole = new Set<string>()
   const selected = new Set<number>()
   const unmapped: string[] = []
   const untested: string[] = []
   const ignored: string[] = []
-  const warnings: string[] = []
+  const warnings: SelectionWarning[] = []
   let forced = false
 
   const loadFiles = new Set(map.load.map((ref) => ref[0]))
@@ -630,6 +717,12 @@ export function select(
     }
     const tests = uniqueSorted([...observers, ...extra])
     for (const index of tests) selected.add(index)
+    // A spec can declare tests from what a module holds at load, such as a table
+    // of cases, and a new row is in no map. Only the whole file reaches it.
+    for (const index of observers) {
+      const file = map.tests[index]!.file
+      if (file !== null) whole.add(file)
+    }
     reasons.push({ kind: 'file', file: path, tests, shards: map.loadShards![path]!.length })
   }
 
@@ -677,10 +770,13 @@ export function select(
         // The user asked for this glob to be ignored, but it is still a deliberate
         // decision and must be distinguishable from "outside include".
         ignored.push(path)
-        warnings.push(
-          `${path} is unknown to the map; ignored by unknownPolicyFor[${String(index)}] ` +
+        warnings.push({
+          code: 'ignored-by-policy',
+          path,
+          message:
+            `${path} is unknown to the map; ignored by unknownPolicyFor[${String(index)}] ` +
             `(${config.unknownPolicyFor![index]!.paths.join(', ')})`,
-        )
+        })
       }
     }
   }
@@ -821,6 +917,26 @@ export function select(
       }
     }
 
+    // A data file read while a spec was importing can be a table of cases, so an
+    // edit can add a test no map knows, in a test file that did not change. Code is
+    // left to coverage, since a loader reads every module it imports.
+    const atImport = map.importReads
+    if (
+      atImport !== undefined &&
+      !CODE_EXTENSION.test(path) &&
+      (atImport.reads.includes(path) ||
+        (namesChanged && atImport.dirReads.some((dir) => isUnder(path, dir))))
+    ) {
+      forceAll('load-read', path)
+      continue
+    }
+
+    // A test file with no green test is not one rule 3 can name, but an edit can
+    // still add a test to it.
+    if (testFilePolicy === 'file' && (map.nonGreen ?? []).some((entry) => entry.file === path)) {
+      whole.add(path)
+    }
+
     // Rule 3 — a test file whose tests the registry can name. Under the default
     // `testFilePolicy: 'all'` the whole suite runs, because the map cannot name a
     // test the change *added* to this file; `'known'` is the opt-in fast path.
@@ -847,6 +963,12 @@ export function select(
         reasons,
         warnings,
         (helper) => noTouches(helper),
+        (tests) => {
+          for (const index of tests) {
+            const file = map.tests[index]?.file
+            if (file !== undefined && file !== null) whole.add(file)
+          }
+        },
       )
     ) {
       continue
@@ -1000,6 +1122,17 @@ export function select(
   // a clean tree must stay a zero-test selection.
   const inScope = changes.some((change) => include(change.path))
 
+  // A file whose recording was cut short may hold tests the map never saw: run
+  // all of it, whatever the change.
+  if (inScope) {
+    for (const file of map.unfinished ?? []) {
+      const tests = map.tests.flatMap((test, index) => (test.file === file ? [index] : []))
+      for (const index of tests) selected.add(index)
+      whole.add(file)
+      reasons.push({ kind: 'unfinished', file, tests })
+    }
+  }
+
   // Tests that declared an invisible dependency (`recordOpaque`) are selected by
   // any in-scope change. The marker is the only honest answer when a test spawns
   // a tool or drives a service: there is no path to match, and guessing from
@@ -1037,9 +1170,10 @@ export function select(
     }
 
     if (unknown.length > 0) {
-      warnings.push(
-        `alwaysSelect names ${unknown.join(', ')}, which the map does not know; running every test`,
-      )
+      warnings.push({
+        code: 'unknown-always-select',
+        message: `alwaysSelect names ${unknown.join(', ')}, which the map does not know; running every test`,
+      })
       forceAll('always-unknown')
       continue
     }
@@ -1115,23 +1249,81 @@ export function select(
     // passes only the changes must not be told it was clean.
     dirty: mapInfo?.dirty ?? map.dirty === true,
     builtAt: mapInfo?.builtAt ?? map.builtAt,
+    ...(mapInfo?.fullDistance === undefined ? {} : { fullDistance: mapInfo.fullDistance }),
   }
-  if (info.dirty) warnings.push('the map was built from a dirty tree')
+  if (info.dirty) {
+    warnings.push({ code: 'dirty-map', message: 'the map was built from a dirty tree' })
+  }
   if (config.maxAgeCommits !== undefined && info.distance > config.maxAgeCommits) {
-    warnings.push(
-      `the map is ${info.distance} commits behind, older than maxAgeCommits (${config.maxAgeCommits})`,
-    )
+    warnings.push({
+      code: 'old-map',
+      message: `the map is ${info.distance} commits behind, older than maxAgeCommits (${config.maxAgeCommits})`,
+    })
   }
-  if (config.strict === true && warnings.length > 0) forceAll('stale-map')
+  const allowed = new Set<string>(config.allow ?? [])
+  if (config.strict === true && warnings.some((warning) => !allowed.has(warning.code))) {
+    forceAll('stale-map')
+  }
+  // Limits on a chain of partial maps. Unlike staleness they force without
+  // `strict`: the full run that answers `all` is what renews the chain. A chain
+  // that predates the facts is past any limit.
+  const expired: string[] = []
+  if (config.maxUpdates !== undefined && map.carried !== undefined) {
+    const { depth } = map.carried
+    if (depth === undefined || depth >= config.maxUpdates) {
+      expired.push(
+        `the map is ${depth === undefined ? 'an unknown number of' : String(depth)} partial ` +
+          `updates from a full build (maxUpdates ${String(config.maxUpdates)})`,
+      )
+    }
+  }
+  if (config.maxFullAgeCommits !== undefined) {
+    const age = mapInfo?.fullDistance ?? (map.carried === undefined ? info.distance : undefined)
+    if (age === undefined || age > config.maxFullAgeCommits) {
+      expired.push(
+        `the last full build is ${age === undefined ? 'an unknown number of' : String(age)} ` +
+          `commits old (maxFullAgeCommits ${String(config.maxFullAgeCommits)})`,
+      )
+    }
+  }
+  if (expired.length > 0) {
+    warnings.push(...expired.map((message) => ({ code: 'chain-expired' as const, message })))
+    forceAll('chain-expired')
+  }
+
+  // Last, so it adds only tests nothing else chose.
+  if (inScope && !forced && config.refresh !== undefined) {
+    const oldest = map.tests
+      .flatMap((test, index) =>
+        test.recordedAt === undefined || selected.has(index)
+          ? []
+          : [{ index, at: test.recordedAt }],
+      )
+      .sort((a, b) => a.at.localeCompare(b.at) || a.index - b.index)
+      .slice(0, config.refresh)
+      .map((entry) => entry.index)
+      .sort((a, b) => a - b)
+    if (oldest.length > 0) {
+      for (const index of oldest) selected.add(index)
+      reasons.push({ kind: 'refresh', tests: oldest })
+    }
+  }
+
+  // A runner is narrowed by test names. Whole files alone give it none, and an empty
+  // filter reads as "run nothing" to some callers.
+  if (!forced && whole.size > 0 && selected.size === 0) forceAll('nothing-to-name')
 
   return {
     mode: forced ? 'all' : 'subset',
     reasons,
     tests: forced ? [] : orderTests(selected, reasons, config.order),
+    ...(forced || map.nonGreen === undefined ? {} : { owed: map.nonGreen }),
+    ...(forced || whole.size === 0 ? {} : { files: [...whole].sort() }),
     unmapped: [...new Set(unmapped)].sort(),
     untested: [...new Set(untested)].sort(),
     ignored: [...new Set(ignored)].sort(),
-    warnings,
+    warnings: warnings.map((warning) => warning.message),
+    ...(warnings.length === 0 ? {} : { warningDetails: warnings }),
     map: info,
   }
 }

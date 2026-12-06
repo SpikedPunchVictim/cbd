@@ -11,14 +11,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
 import {
+  namesFile,
   readSelection,
+  holdRunVariables,
+  readSelectionPlan,
+  runVariable,
   readSelectionTests,
+  writeSelection,
   scanFromEnv,
   granularityFromEnv,
+  lightFromEnv,
+  LIGHT_ENV,
   GRANULARITY_ENV,
   INCLUDE_SELF_ENV,
   SELECTION_ENV,
 } from '../src/env.js'
+import { canonicalPath } from '../src/paths.js'
 
 function tempDir(): { dir: string; path: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-selection-'))
@@ -33,6 +41,37 @@ test.group('CBD_SELECTION', () => {
   test('no variable means no filter', () => {
     assert.equal(readSelection({}), undefined)
     assert.equal(readSelection({ [SELECTION_ENV]: '' }), undefined)
+  })
+
+  test('a selection naming whole files is read as a plan, and refused by a title reader', () => {
+    const { dir, path, cleanup } = tempDir()
+    try {
+      const spec = join(dir, 'a.spec.ts')
+      writeFileSync(spec, '')
+      writeSelection(path, [{ file: spec, title: 'adds' }], [spec])
+      const env = { [SELECTION_ENV]: path }
+      const plan = readSelectionPlan(env)!
+      assert.deepEqual([plan.titles, plan.files], [['adds'], [spec]])
+      assert.equal(namesFile(plan.files, spec), true)
+      assert.equal(namesFile(plan.files, join(dir, 'b.spec.ts')), false)
+      // An adapter that knows only titles would skip a test the file gained.
+      assert.throws(() => readSelection(env), /titles/)
+      assert.throws(() => readSelectionTests(env), /titles/)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a selection naming no whole file keeps the version 2 shape', () => {
+    const { path, cleanup } = tempDir()
+    try {
+      writeSelection(path, [{ file: null, title: 'adds' }])
+      const env = { [SELECTION_ENV]: path }
+      assert.deepEqual(readSelection(env), ['adds'])
+      assert.deepEqual(readSelectionPlan(env)!.files, [])
+    } finally {
+      cleanup()
+    }
   })
 
   test('a selection file yields its bare titles', () => {
@@ -184,4 +223,48 @@ test('granularity is opt-in: only "group" leaves the default behind', () => {
   assert.equal(granularityFromEnv({ [GRANULARITY_ENV]: 'test' }), undefined)
   assert.equal(granularityFromEnv({ [GRANULARITY_ENV]: 'group' }), 'group')
   assert.equal(granularityFromEnv({ [GRANULARITY_ENV]: 'anything' }), undefined)
+})
+
+test('the light setting names whole spec files and single tests', () => {
+  const { dir, cleanup } = tempDir()
+  try {
+    const path = join(dir, 'light.json')
+    // The setting names files by their canonical paths, whatever the platform spells them like.
+    const tests = join(canonicalPath(dir), 'tests')
+    const rules = join(tests, 'rules.spec.ts')
+    const single = join(tests, 'a.spec.ts')
+    writeFileSync(path, JSON.stringify({ files: [join(tests, 'rules*')], tests: [[single, 'slow']] }))
+    const light = lightFromEnv({ [LIGHT_ENV]: path })
+    assert.equal(light('anything', rules), true)
+    assert.equal(light('slow', single), true)
+    assert.equal(light('quick', single), false)
+    assert.equal(light('slow', null), false)
+  } finally {
+    cleanup()
+  }
+})
+
+test('without the light setting every test is counted; a broken one fails loudly', () => {
+  assert.equal(lightFromEnv({})('a', '/r/a.spec.ts'), false)
+  assert.throws(() => lightFromEnv({ [LIGHT_ENV]: '/no/such/file' }), /CBD_LIGHT/)
+})
+
+// A runner that a test starts would inherit them: narrowed to this run's titles it
+// runs nothing and exits 0.
+test('held run variables stay readable here and are gone for a child', () => {
+  const env: NodeJS.ProcessEnv = { CBD_SHARD: '/s.ndjson', CBD_SELECTION: '/sel.json', OTHER: 'x' }
+  holdRunVariables(env)
+  holdRunVariables(env)
+  assert.equal(env.CBD_SHARD, undefined)
+  assert.equal(env.CBD_SELECTION, undefined)
+  assert.equal(runVariable('CBD_SHARD', env), '/s.ndjson')
+  assert.equal(runVariable('CBD_SELECTION', env), '/sel.json')
+  assert.equal(env.OTHER, 'x')
+
+  // The copy a child gets names this process, which it is not.
+  const child = { ...env, CBD_SELECTION_HELD: `${String(process.pid + 1)}:/sel.json` }
+  assert.equal(runVariable('CBD_SELECTION', child), undefined)
+  assert.equal(readSelectionPlan(child), undefined)
+  // A child that is itself told something obeys that.
+  assert.equal(runVariable('CBD_SELECTION', { ...child, CBD_SELECTION: '/new.json' }), '/new.json')
 })

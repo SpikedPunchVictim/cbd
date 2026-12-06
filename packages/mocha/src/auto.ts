@@ -87,11 +87,13 @@ if (shardPath !== undefined || selecting) {
   // Loaded here rather than at the top of the module: an inert process (a child a
   // test spawned) must not pay for the core graph. See the docblock.
   const core = await import('@spikedpunch/cbd/adapter')
-  const { attachGroupEnd, beginShard, installMochaAdapter } = await import('./adapter.js')
+  const { attachCutOff, attachGroupEnd, beginShard, installMochaAdapter } = await import('./adapter.js')
   // Read before the suite is imported: a malformed or empty selection must fail
   // here, while the message can still say which file is wrong, rather than after
   // mocha has already loaded every test file.
-  const only = core.readSelection(process.env)
+  const selection = core.readSelectionPlan(process.env)
+  const only = selection?.titles
+  const whole = selection?.files ?? []
 
   let recorder: Recorder | null = null
   let stopReads: (() => void) | null = null
@@ -115,16 +117,30 @@ if (shardPath !== undefined || selecting) {
   const originalRun = MochaClass.prototype.run
   const pattern = only === undefined ? undefined : selectionPattern(only)
   let adapter: InstalledAdapter | null = null
+  // The selection names the suite this process runs. A mocha a test of it starts
+  // is that test's fixture, and filtering it would skip what the test asserts.
+  let selected = false
+  // Whether the recorded run is inside a test or a hook: a mocha started then is
+  // that test's own fixture, and its work is recorded as the test's.
+  let inTest = false
+  let inHook = false
 
   MochaClass.prototype.run = function (
     this: Mocha,
     callback?: (failures: number) => void,
   ): Mocha.Runner {
+    const narrowed = !selected
+    selected = true
+    // This process runs the tests, so a runner one of them starts must not inherit
+    // the selection or the shard. Parallel workers are told the selection by
+    // inheriting it, and each holds its own here.
+    if (this.options.parallel !== true) core.holdRunVariables()
+
     // The selection wins over a grep the consumer's own command line named.
     // `collect` computed the subset from the map; a second filter can only make
     // the run narrower than the set that was selected, which is the direction this
     // project refuses. Replacing it can only run more, which is safe.
-    if (pattern !== undefined) {
+    if (pattern !== undefined && narrowed) {
       // `--invert` is the exception: it would run the complement of the selection,
       // skipping every test collect chose, with no sign that it happened. Mocha has
       // no way to unset it, so the run stops instead of measuring the wrong set.
@@ -134,14 +150,16 @@ if (shardPath !== undefined || selecting) {
             'running the complement would skip every selected test',
         )
       }
-      this.grep(pattern)
+      // Parallel workers filter in their own processes and cannot be told a whole
+      // file's titles, so a selection naming one runs everything there.
+      if (whole.length === 0 || this.options.parallel !== true) this.grep(pattern)
     }
 
     // Only the process that runs the suite checks that something ran. A test that
     // spawns its own mocha, and every parallel worker (a file with none of the
     // selected tests is normal there), inherits the selection and must not fail on it;
     // the marker is set before any of them exist.
-    const guard = pattern !== undefined && process.env[GUARD_ENV] === undefined
+    const guard = pattern !== undefined && narrowed && process.env[GUARD_ENV] === undefined
     if (guard) process.env[GUARD_ENV] = '1'
     let ran = 0
     const settle = (failures: number): number => {
@@ -154,6 +172,18 @@ if (shardPath !== undefined || selecting) {
       return failures === 0 ? 1 : failures
     }
     const counted = (runner: Mocha.Runner): Mocha.Runner => {
+      // A whole file's titles are only known once it is loaded. mocha reads the
+      // grep suite by suite, after this event.
+      if (narrowed && whole.length > 0 && this.options.parallel !== true) {
+        runner.once('start', () => {
+          const added: string[] = []
+          runner.suite.eachTest((test) => {
+            if (core.namesFile(whole, test.file)) added.push(test.fullTitle())
+            return false
+          })
+          runner.grep(selectionPattern([...only!, ...added]), false)
+        })
+      }
       // A skipped test is reported as pending and is not "nothing ran".
       runner.on('test end', () => void (ran += 1))
       runner.on('pending', () => void (ran += 1))
@@ -170,12 +200,20 @@ if (shardPath !== undefined || selecting) {
     }
 
     if (recorder === null || adapter !== null) {
-      // A second Mocha instance in the same process. VS Code's node runner builds
-      // exactly one — the extra instance the mocha CLI constructs when it is
-      // invoked *that* way is the reason to prefer `node test/unit/node/index.js`.
-      // Recording two instances into one shard would interleave their windows and
-      // lose the boundaries, so the first instance wins and the second runs
-      // unrecorded rather than corrupting the first.
+      // A second Mocha instance in the same process is not recorded: two in one
+      // shard would lose the window boundaries. Its tests would be missing from the
+      // map and still filtered by a later selection, so unless a test started it,
+      // the recording fails, and a shard with no end record stops the build.
+      if (recorder !== null && !inTest && !inHook) {
+        process.stderr.write(
+          'cbd: a second Mocha instance ran in this process. Only the first is recorded, and a ' +
+            'later narrowed run would skip the rest, so this recording fails. Run each Mocha ' +
+            'instance in its own process.\n',
+        )
+        core.writeCutOffShard(shardPath!, process.env.CBD_COMMIT || 'unknown', [], { incomplete: true })
+        process.exitCode = 1
+        return counted(originalRun.call(this, (failures: number) => callback?.(settle(failures) || 1)))
+      }
       return counted(originalRun.call(this, (failures: number) => callback?.(settle(failures))))
     }
 
@@ -198,11 +236,19 @@ if (shardPath !== undefined || selecting) {
       return callback?.(settle(failures))
     })
     counted(runner)
+    // Counted apart: a `beforeEach` ends inside its test.
+    runner.on('test', () => void (inTest = true))
+    runner.on('test end', () => void (inTest = false))
+    runner.on('hook', () => void (inHook = true))
+    runner.on('hook end', () => void (inHook = false))
+    // A failing hook may never end.
+    runner.on('end', () => void (inTest = inHook = false))
     // One window per suite, when the recording asked for group granularity. The
     // listener is inert in per-test mode (`groupEnd` is a no-op). A suite end is
     // asynchronous, so attaching after `run` returns still sees every one; a
     // root-level test with no suite boundary of its own is flushed at `runEnd`.
     attachGroupEnd(runner, recorder)
+    attachCutOff(runner, recorder)
     return runner
   }
 }

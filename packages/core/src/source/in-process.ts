@@ -137,7 +137,25 @@ export async function inProcessSource(): Promise<Source> {
 
   await call('Profiler.startPreciseCoverage', { callCount: true, detailed: false })
 
-  const takeSync = (): V8ScriptCoverage[] => {
+  // A light window runs in V8's yes/no mode, which counts nothing and so lets code be
+  // optimized: far faster for loop-heavy tests. In that mode V8 reports a function once
+  // and may then inline it, so every light window needs coverage stopped and started
+  // again, as does the first counting window after one. Both are posted in the same tick
+  // as the take, so no code of ours or the test's runs in between.
+  let light = false
+  const openWindow = (next: boolean): void => {
+    if (!next && !light) return
+    let failed: Error | null = null
+    const check = (err: Error | null): void => {
+      if (err) failed = err
+    }
+    session.post('Profiler.stopPreciseCoverage', check)
+    session.post('Profiler.startPreciseCoverage', { callCount: !next, detailed: false }, check)
+    if (failed !== null) throw failed
+    light = next
+  }
+
+  const takeSync = (next = false): V8ScriptCoverage[] => {
     // A holder rather than a plain `let`, so TypeScript does not narrow the
     // variable to its initial value across the callback boundary.
     const holder: { done?: boolean; value?: V8ScriptCoverage[]; error?: Error } = {}
@@ -146,6 +164,7 @@ export async function inProcessSource(): Promise<Source> {
       if (err) holder.error = err
       else holder.value = (res as SessionResult).result
     })
+    openWindow(next)
     if (!holder.done) {
       throw new Error(
         'inProcessSource.takeSync: the inspector session did not respond synchronously',
@@ -159,7 +178,11 @@ export async function inProcessSource(): Promise<Source> {
     kind: 'in-process',
     supportsSync: true,
     takeSync,
-    take: async () => carriedOnce((await call('Profiler.takePreciseCoverage')).result),
+    take: async () => {
+      const taken = call('Profiler.takePreciseCoverage')
+      openWindow(false)
+      return carriedOnce((await taken).result)
+    },
     scripts: () => scripts,
     generated,
     prepare,

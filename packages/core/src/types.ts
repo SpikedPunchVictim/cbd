@@ -70,8 +70,13 @@ export interface Source {
   readonly kind: string
   /** False when this source cannot produce a delta synchronously. */
   readonly supportsSync: boolean
-  /** Throws if `supportsSync` is false. */
-  takeSync(): V8ScriptCoverage[]
+  /**
+   * Throws if `supportsSync` is false.
+   *
+   * `light` asks that the window this take *opens* only learn whether each function
+   * ran, not how often. A source that cannot may ignore it: counting loses nothing.
+   */
+  takeSync(light?: boolean): V8ScriptCoverage[]
   take(): Promise<V8ScriptCoverage[]>
   /** `scriptId` -> info, populated from `Debugger.scriptParsed`. */
   scripts(): ReadonlyMap<string, ScriptInfo>

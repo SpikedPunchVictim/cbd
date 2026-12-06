@@ -7,7 +7,9 @@
  * code a script branches on come from the same selection. A stubbed factory would
  * leave the wiring between them untested.
  */
+import { summaryLines } from '../src/render.js'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -28,11 +30,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
 import { MAP_VERSION, saveMap, type CoverageMap } from '@spikedpunch/cbd'
-import { defaultRoot, parseArgs } from '../src/args.js'
+import { ALLOWED, defaultRoot, parseArgs } from '../src/args.js'
 import { gc } from '../src/gc.js'
 import { EXIT } from '../src/cli.js'
 import { tempRepo } from './support/git.js'
-import { invoke, prepared, shardText } from './support/repo.js'
+import { invoke, prepared, ref, shardText } from './support/repo.js'
 
 test.group('cbd --version', () => {
   test('prints the CLI and core versions, in text and JSON', () => {
@@ -356,6 +358,44 @@ test.group('cbd select', () => {
     }
   })
 
+  test('--split-key fails a job that divided the tests differently', () => {
+    const { repo, root, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const first = invoke(root, 'select', '--split', '1/2', '--format', 'json')
+      const { splitKey } = JSON.parse(first.out.join('\n')) as { splitKey: string }
+      assert.equal(invoke(root, 'select', '--split', '2/2', '--split-key', splitKey).code, EXIT.ok)
+      const other = invoke(root, 'select', '--split', '2/2', '--split-key', 'feedfacecafe')
+      assert.equal(other.code, EXIT.error)
+      assert.match(other.err.join('\n'), /divided the tests differently/)
+      assert.deepEqual(other.out, [])
+      assert.equal(invoke(root, 'select', '--split-key', splitKey).code, EXIT.usage)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('--format summary counts owed tests as a reason', () => {
+    const lines = summaryLines({
+      selection: { mode: 'subset', tests: [0], reasons: [], owed: [{ title: 'fails', file: null }], warnings: [], ignored: [] },
+      selected: [{}],
+      map: { commit: 'a'.repeat(40), distance: 0, dirty: false, tests: 2 },
+      estimate: { known: false },
+    } as unknown as Parameters<typeof summaryLines>[0])
+    assert.equal(lines[2], 'reasons: owed 1')
+  })
+
+  test('--format summary counts owed tests the map does not hold apart from its own', () => {
+    const lines = summaryLines({
+      selection: { mode: 'subset', tests: [0, 1], reasons: [], owed: [{ title: 'new', file: null }], warnings: [], ignored: [] },
+      selected: [{}, {}, {}],
+      map: { commit: 'a'.repeat(40), distance: 0, dirty: false, tests: 2 },
+      estimate: { known: false },
+    } as unknown as Parameters<typeof summaryLines>[0])
+    assert.equal(lines[1], 'selected: 2 of 2, plus 1 owed that the map does not hold')
+  })
+
   test('--format summary answers in a few lines', () => {
     const { repo, root, cleanup } = prepared()
     try {
@@ -457,6 +497,64 @@ test.group('cbd select', () => {
       rmSync(dir, { recursive: true, force: true })
       cleanup()
     }
+  })
+
+  // A spec an incremental build never saw run is in `selection.files` with no test to name.
+  const withNeverRunSpec = (run: (root: string, dir: string, added: string) => void): void => {
+    const { repo, root, a, spec, cleanup } = prepared()
+    const dir = mkdtempSync(join(tmpdir(), 'cbd-never-'))
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('tests/new.spec.ts', "import { add } from '../src/a.js'\ntest('later', () => add(1, 2))\n")
+      const head = repo.commit('add a spec')
+      const touches = [ref(a, 'add@0', 1, 3)]
+      writeFileSync(
+        join(root, '.cbd', 'shards', 'run.ndjson'),
+        shardText(head, [
+          { title: 'adds', file: spec, touches },
+          { title: 'reads', file: spec, touches },
+        ]),
+      )
+      assert.equal(invoke(root, 'build', '--incremental').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      run(root, dir, join(root, 'tests/new.spec.ts'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      cleanup()
+    }
+  }
+  const emitted = (path: string): { files?: string[]; selected?: unknown[]; tests?: unknown[] } =>
+    existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { files?: string[] }) : {}
+
+  test('--split gives a spec with no known test to a share that has a selection file', () => {
+    withNeverRunSpec((root, dir, added) => {
+      const files = [1, 2].flatMap((index) => {
+        const path = join(dir, `${index}.json`)
+        assert.equal(invoke(root, 'select', '--split', `${index}/2`, '--emit-selection', path).code, EXIT.ok)
+        return emitted(path).files ?? []
+      })
+      assert.deepEqual(files, [added])
+    })
+  })
+
+  test('--emit-selection-dir gives a spec with no known test to its suite', () => {
+    withNeverRunSpec((root, dir, added) => {
+      const suites = ['--suite', 'old=tests/a.spec.ts', '--suite', 'new=tests/new.spec.ts']
+      assert.equal(invoke(root, 'select', '--emit-selection-dir', dir, ...suites).code, EXIT.ok)
+      const own = emitted(join(dir, 'new.json'))
+      assert.deepEqual(own.files, [added])
+      // Adapters refuse a selection that names no test.
+      assert.ok((own.selected?.length ?? 0) > 0)
+      assert.equal(emitted(join(dir, 'old.json')).files, undefined)
+    })
+  })
+
+  test('--emit-selection-dir puts an unclaimed spec with no known test in _other.json', () => {
+    withNeverRunSpec((root, dir, added) => {
+      const suites = ['--suite', 'old=tests/a.spec.ts']
+      assert.equal(invoke(root, 'select', '--emit-selection-dir', dir, ...suites).code, EXIT.ok)
+      assert.deepEqual(emitted(join(dir, '_other.json')).files, [added])
+    })
   })
 
   test('--emit-selection-dir writes one file per suite and removes stale ones', () => {
@@ -674,6 +772,14 @@ test.group('cbd select', () => {
       assert.equal(invoke(root, 'select', '--strict').code, EXIT.all)
       const relaxed = invoke(root, 'select', '--no-strict')
       assert.notEqual(relaxed.code, EXIT.all, relaxed.out.join('\n'))
+      const allowed = invoke(root, 'select', '--allow', 'dirty-map', '--format', 'json')
+      const { selection } = JSON.parse(allowed.out.join('\n')) as {
+        selection: { mode: string; warningDetails: Array<{ code: string }>; paths: unknown[] }
+      }
+      assert.deepEqual([selection.mode, selection.warningDetails.map((w) => w.code)], ['subset', ['dirty-map']])
+      assert.ok(selection.paths.length > 0)
+      const unknown = invoke(root, 'select', '--allow', 'stale')
+      assert.equal(unknown.code, EXIT.usage)
     } finally {
       cleanup()
     }
@@ -1387,6 +1493,47 @@ test.group('cbd gc', () => {
     }
   })
 
+  // A long-lived branch's only map is old, and `gc` on main must not take it.
+  test('keeps the map every branch and worktree head would use', () => {
+    const repo = tempRepo()
+    try {
+      repo.write('src/a.ts', 'export const a = 1\n')
+      repo.commit('base')
+      const root = realpath(repo.root)
+      const maps = join(root, '.cbd', 'maps')
+      const git = (...args: string[]): string =>
+        execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+      repo.write('.gitignore', '.cbd/\n')
+      repo.commit('ignore')
+      const main = git('rev-parse', '--abbrev-ref', 'HEAD')
+      let hours = 0
+      const mapped = (name: string): string => {
+        repo.write(`src/${name}.ts`, 'export {}\n')
+        const commit = repo.commit(name)
+        mkdirSync(join(maps, commit), { recursive: true })
+        writeFileSync(join(maps, commit, 'map.json'), '{}')
+        aged(join(maps, commit), hours++)
+        return commit
+      }
+      git('switch', '-qc', 'long-lived')
+      const branch = mapped('branch')
+      git('switch', '-q', main)
+      git('switch', '-qc', 'gone')
+      const detached = mapped('detached')
+      git('switch', '-q', main)
+      git('worktree', 'add', '-q', '--detach', join(root, '.cbd', 'wt'), detached)
+      git('branch', '-qD', 'gone')
+      const superseded = mapped('m1')
+      const newest = mapped('m2')
+
+      assert.equal(invoke(root, 'gc', '--keep', '1').code, EXIT.ok)
+      assert.deepEqual(readdirSync(maps).sort(), [branch, detached, newest].sort())
+      assert.equal(existsSync(join(maps, superseded)), false)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('an empty state directory is nothing to do, not an error', () => {
     const repo = tempRepo()
     try {
@@ -1446,6 +1593,26 @@ test.group('the command line itself', () => {
     } finally {
       repo.cleanup()
     }
+  })
+
+  test('--help lists every flag each command accepts on its usage lines', () => {
+    const lines = invoke(process.cwd(), '--help').out.join('\n').split('\n')
+    const missing: string[] = []
+    for (const [command, flags] of Object.entries(ALLOWED)) {
+      if (command === 'version' || command === 'help') continue
+      // A usage entry is its `cbd <command>` line and the deeper-indented ones after it.
+      let inside = false
+      let usage = ''
+      for (const line of lines) {
+        if (/^ {2}cbd /.test(line)) inside = line.split(/ +/)[2] === command
+        else if (!line.startsWith('   ')) inside = false
+        if (inside) usage += `${line}\n`
+      }
+      for (const flag of flags) {
+        if (!new RegExp(`--(no-)?${flag}(?![\\w-])`).test(usage)) missing.push(`${command} --${flag}`)
+      }
+    }
+    assert.deepEqual(missing, [])
   })
 
   test('mistakes are usage errors with an explanation, not a stack trace', () => {

@@ -54,6 +54,7 @@ import {
   encodeMessage,
   nowUs,
   pipeNameFor,
+  shortSocketFor,
   resolveRole,
   snapshotPath,
   type HelloResult,
@@ -653,10 +654,16 @@ async function start(dir: string): Promise<void> {
   const role = resolveRole()
 
   const socketPath = path.join(dir, `pid-${process.pid}.sock`)
-  // On Windows the listener is a named pipe and `socketPath` is a plain file naming it
-  // (see `pipeNameFor`); elsewhere the socket file is the listener.
+  // Usually the socket file is the listener. On Windows it is a named pipe, and a
+  // directory too deep for a unix socket path gets a short socket elsewhere; either
+  // way `socketPath` is then a plain file naming the listener.
   const onPipe = process.platform === 'win32'
-  const endpoint = onPipe ? pipeNameFor(dir, process.pid) : socketPath
+  const tooLong = !onPipe && Buffer.byteLength(socketPath) > 103
+  const endpoint = onPipe
+    ? pipeNameFor(dir, process.pid)
+    : tooLong
+      ? shortSocketFor(dir, process.pid)
+      : socketPath
   let closed = false
 
   function disconnect(): void {
@@ -966,10 +973,12 @@ async function start(dir: string): Promise<void> {
   }
 
   function removeSocket(): void {
-    try {
-      fs.unlinkSync(socketPath)
-    } catch {
-      // Already gone, or never created.
+    for (const path of tooLong ? [socketPath, endpoint] : [socketPath]) {
+      try {
+        fs.unlinkSync(path)
+      } catch {
+        // Already gone, or never created.
+      }
     }
   }
 
@@ -1044,28 +1053,31 @@ async function start(dir: string): Promise<void> {
     // A socket left by a previous process that held this pid. Removing it is the
     // only way to bind the path again.
     removeSocket()
+    const publish = (): void => {
+      try {
+        // Renamed into place so a collector listing the directory never reads it half written.
+        fs.writeFileSync(`${socketPath}.tmp`, endpoint)
+        fs.renameSync(`${socketPath}.tmp`, socketPath)
+      } catch (error) {
+        warn(
+          `cannot publish its socket at ${socketPath} (${String(error)}); this process records no coverage`,
+        )
+        server.close()
+      }
+    }
     server.listen(endpoint, () => {
       if (onPipe) {
-        try {
-          // Renamed into place so a collector listing the directory never reads it half written.
-          fs.writeFileSync(`${socketPath}.tmp`, endpoint)
-          fs.renameSync(`${socketPath}.tmp`, socketPath)
-        } catch (error) {
-          warn(
-            `cannot publish its pipe at ${socketPath} (${String(error)}); this process records no coverage`,
-          )
-          server.close()
-        }
+        publish()
         return
       }
       // Node 22 can report a successful bind for a path past the platform's
       // unix-socket limit and create the socket somewhere else (measured: the
       // callback ran, no error event fired, and no file existed at this path).
       // The collector looks for this exact name, so a phantom bind is a silent
-      // missing-coverage failure. Check the file the collector will open.
-      if (!fs.existsSync(socketPath)) {
+      // missing-coverage failure. Check the socket that was asked for.
+      if (!fs.existsSync(endpoint)) {
         warn(
-          `cannot serve its socket at ${socketPath} (the platform did not create it there); ` +
+          `cannot serve its socket at ${endpoint} (the platform did not create it there); ` +
             'this process records no coverage',
         )
         server.close()
@@ -1075,10 +1087,11 @@ async function start(dir: string): Promise<void> {
         // Owner-only. Coverage is a description of everything this process ran,
         // and a permissive socket in a shared directory would hand that to anyone
         // who can see the path.
-        fs.chmodSync(socketPath, 0o600)
+        fs.chmodSync(endpoint, 0o600)
       } catch {
         // A filesystem without POSIX modes. Continue rather than refuse to serve.
       }
+      if (tooLong) publish()
     })
     // **The listening socket must not keep the host alive.** A `net.Server` is a
     // referenced handle, so without this the module changes when its host exits:
@@ -1099,7 +1112,9 @@ async function start(dir: string): Promise<void> {
     // Unref'd for the same reason the server is: a guest must not be the reason
     // its host stays alive.
     if (SNAPSHOT_INTERVAL_MS > 0) {
+      let notBefore = 0
       snapshotTimer = setInterval(() => {
+        if (performance.now() < notBefore) return
         // **No `accumulate()` here.** The periodic file no longer carries the
         // accumulator (`cbd-n9t.2`), so taking coverage for it would reset the
         // isolate counters between boundaries for a field that is not written —
@@ -1109,7 +1124,12 @@ async function start(dir: string): Promise<void> {
         // off). The file written here is what a SIGKILL can recover by take id; the
         // take handler already writes the same state immediately after each reply,
         // and the exit handler performs its own final take.
+        const began = performance.now()
         writeSnapshot()
+        // The write is synchronous and grows with what has not been collected, so
+        // wait twenty times what it cost: at most a twentieth of the host's time.
+        const ended = performance.now()
+        notBefore = ended + (ended - began) * 19
       }, SNAPSHOT_INTERVAL_MS)
       snapshotTimer.unref()
     }

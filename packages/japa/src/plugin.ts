@@ -71,21 +71,24 @@ import {
   installProcessTracking,
   installReadTracking,
   parseInspectorTarget,
-  readSelection,
+  namesFile,
+  holdRunVariables,
+  readSelectionPlan,
+  runVariable,
   granularityFromEnv,
-  readSelectionTests,
   rescanningSocketSource,
   scanFromEnv,
   type OwnerIndex,
   type Recorder,
   type ScanOptions,
 } from '@spikedpunch/cbd/adapter'
-import {
+import { titlesIn,
   applyTests,
   beginShard,
   installJapaAdapter,
   type JapaConfigLike,
   type JapaEmitter,
+  type JapaRunnerLike,
 } from './adapter.js'
 import { guardNarrowed, narrowFiles } from './narrow.js'
 
@@ -118,6 +121,7 @@ export interface CbdOptions {
 export interface JapaPluginApi {
   config: JapaConfigLike
   emitter: JapaEmitter
+  runner?: JapaRunnerLike
 }
 
 /**
@@ -420,14 +424,14 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // The parameter is japa's own PluginFn shape; the cast is the two fields this
     // adapter reads. It is confined to this boundary on purpose: everything below
     // works against the structural types, and the public signature is the runner's.
-    const { config, emitter } = japa as unknown as JapaPluginApi
+    const { config, emitter, runner } = japa as unknown as JapaPluginApi
     if (options.enabled === false) return
 
     // A preload that already started recording wins over the shard named here: the
     // execution before this line is in its session, and a second session would
     // write the same shard from a later start. The preload took its settings from
     // the environment, so `shard`, `commit` and `scan` given here do not apply to it.
-    const shard = envValue(options.shard) ?? envValue(process.env.CBD_SHARD)
+    const shard = envValue(options.shard) ?? runVariable('CBD_SHARD')
     const parked = takeParkedSession()
     const session =
       parked !== undefined
@@ -441,7 +445,10 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
       installJapaAdapter(
         emitter,
         session.recorders,
-        session.correlator === undefined ? {} : { correlation: session.correlator },
+        {
+          ...(runner === undefined ? {} : { runner }),
+          ...(session.correlator === undefined ? {} : { correlation: session.correlator }),
+        },
       )
     }
 
@@ -453,14 +460,43 @@ export function cbd(options: CbdOptions = {}): JapaPlugin {
     // diff. Reading it here is what makes the automatic case automatic; a
     // consumer that never runs `cbd collect` never sets the variable, and one that
     // passes `only` explicitly is not overridden.
-    const only = options.only ?? readSelection(process.env)
-    if (only !== undefined) applyTests(config, only)
+    const selection = options.only === undefined ? readSelectionPlan(process.env) : undefined
+    // Both are read. A runner that a test starts must not inherit them.
+    holdRunVariables()
+    const only = options.only ?? selection?.titles
+    // The caller's own `--tests`: japa has already put it in the config.
+    const asked = config.filters.tests ?? []
+    const allowed = (title: string): boolean => asked.length === 0 || asked.includes(title)
+    if (only !== undefined) {
+      const both = only.filter(allowed)
+      const wholeFiles = (selection?.files.length ?? 0) > 0
+      if (both.length === 0 && only.length > 0 && !wholeFiles) {
+        throw new Error(
+          'cbd: --tests and the selection have no test in common, and an empty filter would ' +
+            'run everything',
+        )
+      }
+      // With whole files still to be read, a title no test has keeps the filter on.
+      applyTests(config, both.length === 0 && wholeFiles ? ['\u0000cbd'] : both)
+    }
+    // japa filters by title alone, and a whole file's titles are only known once it
+    // has been imported: add them when the run starts, before anything is filtered.
+    if (selection !== undefined && selection.files.length > 0) {
+      const refiner = config.refiner
+      if (refiner === undefined || runner === undefined) {
+        throw new Error('cbd: this japa version does not let a plugin run a whole test file')
+      }
+      emitter.on('runner:start', () => {
+        refiner.add('tests', titlesIn(runner.suites, selection.files).filter(allowed))
+      })
+    }
     // The titles filter runs after japa has imported every spec file. When the
     // selection came from the environment it also names each test's file, so the
     // files nothing was selected from are never imported. An explicit `only` has
     // titles and no files, and is left to the titles alone.
-    if (options.only === undefined && only !== undefined) {
-      if (narrowFiles(config, readSelectionTests(process.env))) {
+    if (selection !== undefined) {
+      const wholeOnes = selection.files.map((file) => ({ id: file, file, title: file }))
+      if (narrowFiles(config, selection.tests && [...selection.tests, ...wholeOnes])) {
         guardNarrowed(emitter, config.filters.files!)
       }
     }

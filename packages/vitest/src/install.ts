@@ -23,7 +23,10 @@ import {
   inProcessSource,
   installProcessTracking,
   installReadTracking,
-  readSelection,
+  namesFile,
+  holdRunVariables,
+  readSelectionPlan,
+  runVariable,
   granularityFromEnv,
   scanFromEnv,
   socketDirFromEnv,
@@ -44,9 +47,10 @@ export interface VitestHookContext {
 
 /** The runner's registration functions, as the consumer's Vitest provides them. */
 export interface VitestHooks {
+  beforeAll(fn: (...args: never[]) => void): unknown
   beforeEach(fn: (context: VitestHookContext) => void): unknown
   afterEach(fn: (context: VitestHookContext) => void): unknown
-  afterAll(fn: () => void): unknown
+  afterAll(fn: (...args: never[]) => void): unknown
 }
 
 interface VitestWorkerScope {
@@ -62,22 +66,25 @@ interface VitestWorkerScope {
  * file's import phase in `@load`.
  */
 export async function installVitest(hooks: VitestHooks): Promise<void> {
-  const base = process.env.CBD_SHARD
-  const selection = readSelection(process.env)
-  const wanted = selection === undefined ? null : new Set(selection)
+  const base = runVariable('CBD_SHARD')
+  const selection = readSelectionPlan(process.env)
+  // Before the test file imports: a runner a test starts must not inherit either.
+  holdRunVariables()
+  const scope = globalThis as VitestWorkerScope
+  const file = scope.__vitest_worker__?.filepath
+  // Every test of a file the selection names whole runs, including ones no map knows.
+  const wanted =
+    selection === undefined || namesFile(selection.files, file) ? null : new Set(selection.titles)
   // Selecting and recording are independent, and the contract says so: a run
   // narrowed by `cbd select --emit-selection` carries only CBD_SELECTION.
   if ((base === undefined || base === '') && wanted === null) return
-
-  const scope = globalThis as VitestWorkerScope
-  const file = scope.__vitest_worker__?.filepath
 
   const socketDir = socketDirFromEnv()
   if (socketDir !== undefined && socketDir !== '' && scope.__cbdVitestNoService !== true) {
     scope.__cbdVitestNoService = true
     process.stderr.write(
       'cbd: the Vitest adapter records the test process only; a separately started service is ' +
-        'not collected, so a change to its code will run the whole suite.\n',
+        'not collected. Cover its code with alwaysAll or alwaysSelect.\n',
     )
   }
 
@@ -117,6 +124,31 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
   const filtered = new WeakSet<object>()
   let open = 0
   let refused = false
+  // `--bail` cancels the files still to run, which then have no shard to say so.
+  // Vitest has no public way to read it inside a worker.
+  const worker = (globalThis as { __vitest_worker__?: { config?: { bail?: number } } })
+    .__vitest_worker__
+  const bail = (worker?.config?.bail ?? 0) > 0
+  let failed = false
+
+  /** The tests Vitest means to run, read before any hook of the file can fail. */
+  let declared: VitestTaskLike[] = []
+  /** Every test of the file, skipped ones included. */
+  let written: VitestTaskLike[] = []
+  /**
+   * Those Vitest had ruled out before any hook ran: `.skip`, `.todo`, filtered out.
+   * It marks them alike. CBD's own filter acts later, so its tests are not here.
+   */
+  let idle: string[] = []
+  // The empty pattern is for Vitest 4+, which requires one before it passes the
+  // suite second; Vitest 3 passes the suite first.
+  hooks.beforeAll(function ({}: object) {
+    declared = runnable(suiteIn(arguments))
+    written = leaves(suiteIn(arguments))
+    idle = written.flatMap((task) =>
+      task.mode === 'skip' || task.mode === 'todo' ? (titleOf(task) ?? []) : [],
+    )
+  } as (...args: never[]) => void)
 
   hooks.beforeEach((context) => {
     const task = context.task
@@ -155,7 +187,9 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
     if (task === undefined || !opened.has(task) || filtered.has(task)) return
     const title = titleOf(task)
     if (title === null) return
-    recorder.testEnd(title, statusOf(task.result?.state))
+    const status = statusOf(task.result?.state)
+    if (status === 'failed') failed = true
+    recorder.testEnd(title, status)
     open -= 1
   })
 
@@ -165,14 +199,55 @@ export async function installVitest(hooks: VitestHooks): Promise<void> {
     // so overlapping windows can never silently become a map. The source is still
     // closed (outside every window) so a recording run leaves no handle behind.
     if (!refused) {
+      // A test that never started was cut off by a failing hook. Without a record
+      // it would be absent from the map and no later change would select it.
+      for (const task of declared) {
+        const title = titleOf(task)
+        if (title === null || opened.has(task)) continue
+        if (wanted !== null && !wanted.has(title)) continue
+        recorder.testCutOff(title, absolute(fileOf(task) ?? file ?? null))
+        failed = true
+      }
+      if (file !== undefined && written.length > 0) {
+        const titles = written.flatMap((task) => titleOf(task) ?? [])
+        recorder.declared(absolute(file), titles, [], idle)
+      }
       // Outside every test window: the source fetches generated script text for
       // transformed modules before the table is finalized (`cbd-x2j`).
-      await recorder.runEnd()
+      if (bail && failed) {
+        process.stderr.write(
+          'cbd: a test failed under --bail, so the run may be cut short; this shard is left ' +
+            'incomplete and cbd build will refuse it.\n',
+        )
+      } else {
+        await recorder.runEnd()
+      }
     }
     source.close()
     stopReads?.()
     stopProcesses?.()
   })
+}
+
+interface VitestNodeLike extends VitestTaskLike {
+  type?: string
+  tasks?: VitestNodeLike[]
+}
+
+function suiteIn(args: IArguments): VitestNodeLike | undefined {
+  return Array.from(args as ArrayLike<VitestNodeLike | undefined>).find((arg) =>
+    Array.isArray(arg?.tasks),
+  )
+}
+
+function leaves(node: VitestNodeLike | undefined): VitestTaskLike[] {
+  if (node === undefined) return []
+  return node.tasks === undefined ? [node] : node.tasks.flatMap(leaves)
+}
+
+function runnable(node: VitestNodeLike | undefined): VitestNodeLike[] {
+  if (node === undefined || node.mode === 'skip' || node.mode === 'todo') return []
+  return node.tasks === undefined ? [node] : node.tasks.flatMap(runnable)
 }
 
 /** The map keys are realpaths, and Vitest reports the path it was given. */

@@ -13,6 +13,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { WARNING_CODES } from '@spikedpunch/cbd'
 import { realpath } from '@spikedpunch/cbd/adapter'
 
 export type Command =
@@ -23,6 +24,12 @@ export type Command =
   | 'stats'
   | 'flaky'
   | 'collect'
+  | 'begin'
+  | 'run'
+  | 'finish'
+  | 'update'
+  | 'verify'
+  | 'doctor'
   | 'gc'
   | 'version'
   | 'help'
@@ -43,6 +50,10 @@ export interface ParsedArgs {
   worktree: boolean
   /** Only when `--strict` or `--no-strict` was given; otherwise the config's `strict` decides. */
   strict?: boolean
+  /** `verify`: exit with the command's status, not the verdict. */
+  shadow: boolean
+  /** `stats`: summarise the logged selections instead of the map. */
+  selections: boolean
   /** `collect`: resolve a selection before running. Default true. */
   select: boolean
   /** `collect`: merge the shards into a map afterwards. Default true. */
@@ -56,8 +67,29 @@ export interface ParsedArgs {
   target?: string
   /** `collect`: the target is not loopback, and attaching to it is intended. */
   allowRemote: boolean
+  requireService: boolean
+  /** `build`: report links that varied between recordings. */
+  variance: boolean
+  /** `collect`: run the command this many times and union the recordings. */
+  repeat?: number
+  /** `collect`/`finish`: fail when a selected test did not run. */
+  requireSelected: boolean
+  /** `collect`/`finish`: update the map although tests failed. */
+  allowFailures: boolean
   /** `build`/`collect`: carry untouched tests forward from an earlier map. */
   incremental: boolean
+  /** `build`: use these shards alone, even if the run looks incomplete. */
+  full: boolean
+  /** `select`: which share of the subset to answer with, from 1. */
+  split?: { index: number; total: number }
+  /** `select --split`: the key every job must come to. */
+  splitKey?: string
+  /** `select`: a second map commit to compare `--commit`'s choice with. */
+  against?: string
+  /** `select`: warning codes `--strict` accepts. */
+  allow?: string[]
+  /** `run`: names the command, so a rerun of it replaces the earlier one. */
+  label?: string
   /** The map commit to carry from; defaults to the nearest map. */
   base?: string
   /** `reaches`: disambiguates a bare test title that occurs in more than one file. */
@@ -70,7 +102,7 @@ export interface ParsedArgs {
   emitSelection?: string
   /** `select`: write one v2 selection file per suite here. Absolute. */
   emitSelectionDir?: string
-  /** `select`: the suite name and file globs for `--emit-selection-dir`. */
+  /** `update`, and `select --emit-selection-dir`: each suite's name and file globs. */
   suites?: Array<{ name: string; globs: string[] }>
   /** `select`: answer for this diff file instead of the worktree. Absolute. */
   patch?: string
@@ -96,6 +128,12 @@ const COMMANDS = new Set<string>([
   'stats',
   'flaky',
   'collect',
+  'begin',
+  'run',
+  'finish',
+  'update',
+  'verify',
+  'doctor',
   'gc',
   'help',
 ])
@@ -107,6 +145,7 @@ const VALUE_FLAGS = new Set([
   'commit',
   'since',
   'shard',
+  'repeat',
   'keep',
   'file',
   'patch',
@@ -118,10 +157,15 @@ const VALUE_FLAGS = new Set([
   'base',
   'order',
   'target',
+  'label',
+  'allow',
+  'against',
+  'split',
+  'split-key',
 ])
 
 /** Flags that may be given more than once; each value is kept. */
-const REPEATABLE = new Set(['suite'])
+const REPEATABLE = new Set(['suite', 'allow'])
 
 const BOOLEAN_FLAGS = new Set([
   'help',
@@ -130,23 +174,36 @@ const BOOLEAN_FLAGS = new Set([
   'worktree',
   'strict',
   'select',
+  'selections',
+  'shadow',
   'build',
   'incremental',
+  'full',
   'allow-remote',
+  'require-service',
+  'require-selected',
+  'allow-failures',
+  'variance',
 ])
 
 /** Global flags every command accepts; the rest are per command. */
 const GLOBAL = new Set(['root', 'config', 'format', 'help', 'version'])
 
-const ALLOWED: Record<Command, readonly string[]> = {
+export const ALLOWED: Record<Command, readonly string[]> = {
   version: [],
-  build: ['commit', 'partial', 'incremental', 'base'],
-  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order'],
+  build: ['commit', 'partial', 'incremental', 'full', 'base', 'variance'],
+  select: ['since', 'worktree', 'strict', 'commit', 'patch', 'change', 'emit-selection', 'emit-selection-dir', 'suite', 'order', 'allow', 'against', 'split', 'split-key'],
   explain: [],
   reaches: ['commit', 'file', 'batch'],
-  stats: ['commit'],
+  stats: ['commit', 'selections'],
   flaky: [],
-  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote'],
+  collect: ['select', 'build', 'shard', 'incremental', 'base', 'target', 'allow-remote', 'require-service', 'require-selected', 'allow-failures', 'repeat'],
+  begin: ['select'],
+  run: ['label'],
+  finish: ['build', 'require-selected', 'allow-failures'],
+  update: ['suite', 'require-selected', 'allow-failures'],
+  verify: ['since', 'shadow'],
+  doctor: ['commit'],
   gc: ['keep'],
   help: [],
 }
@@ -324,14 +381,26 @@ function commandOf(flags: Map<string, FlagValue>, positional: string[]): Command
 
 function checkAllowed(command: Command, flags: Map<string, FlagValue>): void {
   for (const name of flags.keys()) {
-    if (name === 'format' && command === 'collect') {
-      throw new UsageError('"cbd collect" does not take --format: the test command shares stdout')
+    if (name === 'format' && (command === 'collect' || command === 'run')) {
+      throw new UsageError(
+        `"cbd ${command}" does not take --format: the test command shares stdout`,
+      )
     }
     if (GLOBAL.has(name)) continue
     if (!ALLOWED[command].includes(name)) {
       const form = command === 'version' ? 'cbd --version' : `"cbd ${command}"`
       throw new UsageError(`${form} does not take --${name}`)
     }
+  }
+}
+
+function checkUpdate(suites: Array<{ name: string }>, exec: string[]): void {
+  if (suites.length === 0) throw new UsageError('update needs at least one --suite <name>=<glob,...>')
+  if (new Set(suites.map((suite) => suiteLabel(suite.name))).size < suites.length) {
+    throw new UsageError('two --suite names are the same once punctuation is written as dashes')
+  }
+  if (!exec.some((word) => word.includes('{suite}'))) {
+    throw new UsageError('update needs a command after -- with {suite} where the suite name goes')
   }
 }
 
@@ -345,6 +414,13 @@ function checkPositional(
   if (command === 'version') {
     if (positional.length > 0 || exec.length > 0) {
       throw new UsageError('--version takes no arguments')
+    }
+    return
+  }
+  if (command === 'run' || command === 'verify' || command === 'update') {
+    if (exec.length === 0) throw new UsageError(`${command} needs "-- <test command>"`)
+    if (positional.length > 0) {
+      throw new UsageError(`unexpected argument "${positional[0]}" (put the command after "--")`)
     }
     return
   }
@@ -402,11 +478,16 @@ const stringOf = (flags: Map<string, FlagValue>, name: string): string | undefin
  * what a path segment can safely carry. `_other` is reserved for selected tests no
  * suite claimed.
  */
-function suiteSpec(value: string): { name: string; globs: string[] } {
+/** The `run` label of a suite, which names its shard files. */
+export const suiteLabel = (name: string): string => name.replace(/[^\w-]/g, '-')
+
+/** `update` names no file after a suite, so a runner's own ids (`api:auth`) are accepted there. */
+function suiteSpec(value: string, anyId: boolean): { name: string; globs: string[] } {
   const at = value.indexOf('=')
   if (at <= 0) throw new UsageError(`--suite wants <name>=<glob,...>, not "${value}"`)
   const name = value.slice(0, at)
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name === '_other') {
+  const allowed = anyId ? /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/ : /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+  if (!allowed.test(name) || name === '_other') {
     throw new UsageError(
       `--suite name "${name}" must be letters, digits, dot, dash or underscore (and not "_other")`,
     )
@@ -442,8 +523,10 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   const batch = stringOf(flags, 'batch')
   const emitSelection = stringOf(flags, 'emit-selection')
   const emitSelectionDir = stringOf(flags, 'emit-selection-dir')
-  const suites = (repeated.get('suite') ?? []).map(suiteSpec)
-  if (suites.length > 0 && emitSelectionDir === undefined) {
+  const update = command === 'update'
+  const suites = (repeated.get('suite') ?? []).map((value) => suiteSpec(value, update))
+  if (update) checkUpdate(suites, exec)
+  if (!update && suites.length > 0 && emitSelectionDir === undefined) {
     throw new UsageError('--suite needs --emit-selection-dir <dir>')
   }
   if (emitSelectionDir !== undefined && suites.length === 0) {
@@ -474,8 +557,34 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
   }
   const file = stringOf(flags, 'file')
   const keep = positiveIntOf(flags, 'keep')
+  const repeat = positiveIntOf(flags, 'repeat')
   const patch = stringOf(flags, 'patch')
   const change = stringOf(flags, 'change')
+  const against = stringOf(flags, 'against')
+  if (against !== undefined) {
+    if (!flags.has('commit')) throw new UsageError('--against needs --commit <sha>')
+    // Line numbers in a patch belong to one map; the two maps may differ.
+    const refused = ['patch', 'change', 'emit-selection', 'emit-selection-dir', 'order', 'allow', 'split'].find(
+      (name) => flags.has(name) || repeated.has(name),
+    )
+    if (refused !== undefined) throw new UsageError(`--against does not take --${refused}`)
+  }
+  const shares = stringOf(flags, 'split')
+  const share = shares === undefined ? null : /^(\d+)\/(\d+)$/.exec(shares)
+  const split =
+    share === null ? undefined : { index: Number(share[1]), total: Number(share[2]) }
+  if (shares !== undefined && (split === undefined || split.index < 1 || split.index > split.total)) {
+    throw new UsageError(`--split takes <index>/<total> with 1 <= index <= total, not "${shares}"`)
+  }
+  const splitKey = stringOf(flags, 'split-key')
+  if (splitKey !== undefined && split === undefined) {
+    throw new UsageError('--split-key needs --split')
+  }
+  const label = stringOf(flags, 'label')
+  // It becomes part of a shard's file name.
+  if (label !== undefined && !/^[\w-]+$/.test(label)) {
+    throw new UsageError('--label takes letters, digits, "_" and "-"')
+  }
   const order = stringOf(flags, 'order')
   if (order !== undefined && order !== 'impact') {
     throw new UsageError('--order accepts only "impact"')
@@ -490,6 +599,13 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
       : explicitRoot === undefined
         ? defaultRoot(cwd)
         : canonical(resolve(cwd, explicitRoot))
+  const allow = repeated.get('allow') ?? []
+  const unknownCode = allow.find((code) => !(WARNING_CODES as readonly string[]).includes(code))
+  if (unknownCode !== undefined) {
+    throw new UsageError(
+      `--allow takes a warning code (${WARNING_CODES.join(', ')}), not "${unknownCode}"`,
+    )
+  }
   const strict = flags.get('strict')
   return {
     command,
@@ -501,11 +617,20 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     ...(shard === undefined ? {} : { shard: resolve(cwd, shard) }),
     ...(target === undefined ? {} : { target }),
     allowRemote,
+    requireService: flags.get('require-service') === true,
+    requireSelected: flags.get('require-selected') === true,
+    allowFailures: flags.get('allow-failures') === true,
+    variance: flags.get('variance') === true,
     ...(file === undefined ? {} : { file }),
     ...(keep === undefined ? {} : { keep }),
+    ...(repeat === undefined ? {} : { repeat }),
     ...(patch === undefined ? {} : { patch: resolve(cwd, patch) }),
     ...(change === undefined ? {} : { change }),
     ...(order === undefined ? {} : { order }),
+    ...(label === undefined ? {} : { label }),
+    ...(against === undefined ? {} : { against }),
+    ...(split === undefined ? {} : { split }),
+    ...(splitKey === undefined ? {} : { splitKey }),
     ...(batch === undefined ? {} : { batch: resolve(cwd, batch) }),
     ...(emitSelection === undefined ? {} : { emitSelection: resolve(cwd, emitSelection) }),
     ...(emitSelectionDir === undefined ? {} : { emitSelectionDir: resolve(cwd, emitSelectionDir) }),
@@ -516,10 +641,14 @@ export function parseArgs(argv: string[], cwd: string): ParsedArgs {
     // The factory diffs the worktree by default; `--no-worktree` is the HEAD side.
     worktree: flags.get('worktree') !== false,
     ...(typeof strict === 'boolean' ? { strict } : {}),
+    ...(allow.length === 0 ? {} : { allow }),
     // Both default on: an automatic run selects, and a collecting run builds.
     select: flags.get('select') !== false,
+    selections: flags.get('selections') === true,
+    shadow: flags.get('shadow') === true,
     build: flags.get('build') !== false,
     incremental: flags.get('incremental') === true,
+    full: flags.get('full') === true,
     exec,
     positional,
   }

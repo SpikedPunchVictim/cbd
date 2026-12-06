@@ -753,3 +753,28 @@ test('a snapshot last written before the recording began is not credited to it',
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// A killed target leaves nothing to recover. That is one loss, not one per test after it.
+test('a target killed with nothing to recover is counted lost once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-rescan-'))
+  let live: RunningService | null = null
+  let source: QueuedSource | null = null
+  try {
+    live = launchService({ CBD_SOCKET_DIR: dir, CBD_SNAPSHOT_MS: '0' })
+    await live.ready
+    await waitForSocket(live.socketPath)
+    source = await rescanningSocketSource({ dir, timeoutMs: 5_000 })
+    await source.take()
+
+    const exited = new Promise((resolve) => live!.proc.once('exit', resolve))
+    live.proc.kill('SIGKILL')
+    await exited
+    for (let i = 0; i < 5; i++) await source.take()
+
+    assert.equal(source.lostTakes?.(), 1)
+  } finally {
+    source?.close()
+    live?.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

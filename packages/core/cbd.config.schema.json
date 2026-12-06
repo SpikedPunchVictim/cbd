@@ -108,14 +108,29 @@
       "description": "Globs of files that define tests. A test helper that defines none is answered from the map."
     },
     "testFilePolicy": {
-      "enum": ["known", "all"],
+      "enum": ["known", "file", "all"],
       "default": "known",
-      "description": "What a changed test file means. 'known' selects the tests the map already knows in that file and warns that an added test cannot be named; 'all' forces the whole suite. Default is 'known' because spec edits are common and 'all' would make most runs full."
+      "description": "What a changed test file means. 'known' selects the tests the map already knows in that file and warns that an added test cannot be named; 'file' runs every test in that file, including added ones (Jest runs everything); 'all' forces the whole suite. Default is 'known' because spec edits are common and 'all' would make most runs full."
     },
     "maxAgeCommits": {
       "type": "integer",
       "minimum": 0,
       "description": "Warn when the map is this many commits behind HEAD. With strict: true, a stale map forces mode: all."
+    },
+    "maxUpdates": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Run everything once this many partial map updates separate the map from a build that ran every test."
+    },
+    "refresh": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Add this many of the tests with the oldest evidence to each selection, so partial updates re-record the whole map over time."
+    },
+    "maxFullAgeCommits": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Run everything once the last build that ran every test is more than this many commits old."
     },
     "strict": {
       "type": "boolean",
@@ -131,10 +146,38 @@
       "type": "string",
       "description": "Directory holding one subdirectory per commit, instead of <stateDir>/maps. An absolute path lets worktrees and review sandboxes share one set of maps."
     },
+    "requireClean": {
+      "type": "boolean",
+      "default": false,
+      "description": "build refuses, naming the files, when the map would describe uncommitted changes. For a mapsDir shared between worktrees."
+    },
+    "requireService": {
+      "type": "boolean",
+      "default": false,
+      "description": "cbd collect fails, and builds nothing, when the run records no service shard: the service under test never attached."
+    },
+    "fastRecording": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Opt-in. Record loop-heavy tests with yes/no coverage, which records the same functions and runs them faster. Only the test process is affected, and only with test granularity.",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Spec-file globs always recorded this way, for a first build that has no durations."
+        },
+        "slowerThanMs": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1000,
+          "description": "Other tests are recorded this way once their last recorded duration reaches this."
+        }
+      }
+    },
     "granularity": {
-      "enum": ["test"],
+      "enum": ["test", "group"],
       "default": "test",
-      "description": "Only test-level windows are implemented. 'group' is a B2 lever and is rejected rather than ignored."
+      "description": "When a coverage window is taken: per test, or once per runner group, which takes far less often and over-selects within a group. Adapters without a group boundary warn and record per test."
     }
   }
 }

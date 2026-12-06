@@ -112,6 +112,9 @@ export function statusOf(test: { pending?: boolean; state?: string }): TestStatu
   return 'skipped'
 }
 
+/** Tests an `afterEach` reported, so the end of the run does not report them again. */
+const reported = new WeakSet<object>()
+
 /**
  * The hook pair, as a plain object.
  *
@@ -131,7 +134,10 @@ export function mochaWindowHooks(recorder: Recorder): {
     afterEach(this: Mocha.Context): void {
       const test = this.currentTest
       if (test === undefined) return
-      recorder.testEnd(test.fullTitle(), statusOf(test), test.duration)
+      reported.add(test)
+      // No state and not pending: a `beforeEach` threw before the body ran.
+      const status = test.pending !== true && test.state === undefined ? 'failed' : statusOf(test)
+      recorder.testEnd(test.fullTitle(), status, test.duration)
     },
   }
 }
@@ -151,6 +157,7 @@ export function installMochaAdapter(mocha: Mocha, recorder: Recorder): Installed
   mocha.run = ((...args: unknown[]): Mocha.Runner => {
     const runner = run(...args)
     attachGroupEnd(runner, recorder)
+    attachCutOff(runner, recorder)
     return runner
   }) as Mocha['run']
   return {
@@ -186,6 +193,69 @@ export function attachGroupEnd(
         `cbd: a recorder step failed (${error instanceof Error ? error.message : String(error)}); ` +
           'this shard is incomplete and the build may refuse it.\n',
       )
+    }
+  })
+}
+
+/** The parts of a mocha runner that say which declared tests never ran. */
+interface EndedRunner {
+  on(event: 'end', listener: () => void): unknown
+  suite?: Mocha.Suite
+  _grep?: RegExp
+  _invert?: boolean
+}
+
+/**
+ * Reports the tests a run declared and never started: a failing `before` or
+ * `beforeEach` hook, or `--bail`, drops them without an event. Unreported, they
+ * would be absent from the map and no later change would select them.
+ */
+export function attachCutOff(
+  runner: object,
+  recorder: Pick<Recorder, 'testCutOff' | 'declared'>,
+): void {
+  const ended = runner as EndedRunner
+  const byFile = new Map<string, { titles: Set<string>; skipped: Set<string> }>()
+  const declare = (test: Mocha.Test): void => {
+    const file = absolute(test.file ?? null)
+    if (file === null) return
+    const found = byFile.get(file) ?? { titles: new Set(), skipped: new Set() }
+    found.titles.add(test.fullTitle())
+    // A filtered-out test is not pending: this is `.skip` or `this.skip()`.
+    if (test.isPending()) found.skipped.add(test.fullTitle())
+    byFile.set(file, found)
+  }
+  // `.only` prunes the tree in place just before the run, after `run` has returned.
+  // A test missing from `declared` reads as deleted, so list them all before that.
+  const root = ended.suite as (Mocha.Suite & { filterOnly?: () => boolean }) | undefined
+  const prune = root?.filterOnly
+  if (root !== undefined && prune !== undefined) {
+    root.filterOnly = () => {
+      const all = (suite: Mocha.Suite): void => {
+        suite.tests.forEach(declare)
+        suite.suites.forEach(all)
+      }
+      all(root)
+      return prune.call(root)
+    }
+  }
+  ended.on('end', () => {
+    const visit = (suite: Mocha.Suite): void => {
+      for (const test of suite.tests) {
+        declare(test)
+        if (test.state !== undefined || test.isPending() || reported.has(test)) continue
+        const grep = ended._grep
+        if (grep !== undefined) {
+          grep.lastIndex = 0
+          if (grep.test(test.fullTitle()) === (ended._invert === true)) continue
+        }
+        recorder.testCutOff(test.fullTitle(), absolute(test.file ?? null))
+      }
+      for (const child of suite.suites) visit(child)
+    }
+    if (ended.suite !== undefined) visit(ended.suite)
+    for (const [file, { titles, skipped }] of byFile) {
+      recorder.declared(file, [...titles], [...skipped])
     }
   })
 }

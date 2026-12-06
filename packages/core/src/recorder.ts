@@ -56,8 +56,8 @@ import { FileCache, sameLineStarts } from './line-index.js'
 import { scriptPrefilter, type ScanOptions } from './normalize.js'
 import { withoutReadTracking } from './read-tracker.js'
 import { activateRecordSink } from './record.js'
-import { hashEnvValue } from './env.js'
-import { createRelocator } from './relocate.js'
+import { hashEnvValue, lightFromEnv } from './env.js'
+import { canonicalRules, createRelocator, type RelocationRule } from './relocate.js'
 import { sourceMapUrlOf } from './source-maps.js'
 import {
   SHARD_VERSION,
@@ -70,6 +70,7 @@ import {
   type ShardSink,
   type ShardTest,
   type ShardTouch,
+  cutOffTest,
 } from './shard.js'
 import type { DriftStats, QueuedSource, Source, V8ScriptCoverage } from './types.js'
 
@@ -141,6 +142,11 @@ export interface RecorderOptions {
    * which is why the mode is opted into by the adapter rather than guessed here.
    */
   granularity?: 'test' | 'group'
+  /**
+   * Which tests to record with yes/no coverage. Read from `CBD_LIGHT` when absent,
+   * so no adapter has to pass it. Only a source that takes synchronously honours it.
+   */
+  light?: (title: string, file: string | null) => boolean
 }
 
 /**
@@ -429,7 +435,11 @@ interface Windows {
    * the reply lands for a queued one — so anything it reads from the surrounding
    * scope is read at two different points in the run. Capture first, build second.
    */
-  commitWindow(build: (capture: ProjectedCapture) => ShardRecord | ShardRecord[] | null): void
+  commitWindow(
+    build: (capture: ProjectedCapture) => ShardRecord | ShardRecord[] | null,
+    /** The window this boundary opens may be recorded with yes/no coverage. */
+    light?: boolean,
+  ): void
   /**
    * The end of the run: let every window settle, prepare the source (generated
    * script text), then write the table updates and the footer.
@@ -500,10 +510,10 @@ function syncWindows(source: Source, sink: ShardSink, project: Projector): Windo
     commit(record) {
       sink.append(JSON.stringify(record))
     },
-    commitWindow(build) {
+    commitWindow(build, light) {
       let capture: RawCapture
       try {
-        capture = { coverage: source.takeSync(), ids: [], requests: [] }
+        capture = { coverage: source.takeSync(light), ids: [], requests: [] }
       } catch {
         // A dead inspector session must not take the test run down with it. An
         // empty window under-selects for that test, so the loss is counted and the
@@ -641,6 +651,7 @@ export class Recorder {
   #role: 'service' | undefined
   #now: () => number
   #testCount = 0
+  #relocate: RelocationRule[]
   #loadCaptured = false
   #open:
     | ({ title: string; file: string | null; startedAt: number; ordinal?: number } & TestRefDetail)
@@ -676,6 +687,9 @@ export class Recorder {
   } | null = null
   /** Reads noted while a test window is open; cleared at each boundary. */
   #reads = new Set<string>()
+  #stamps = new Map<string, Set<string>>()
+  /** Counts the runs started, so the read tracker fingerprints again for each. */
+  stampEpoch = 0
   #dirReads = new Set<string>()
   /** Invisible dependencies the open test declared, by reason. */
   #opaque = new Set<string>()
@@ -685,6 +699,7 @@ export class Recorder {
   #releaseSink: (() => void) | null = null
   #owners: OwnerIndex | undefined
   #granularity: 'test' | 'group'
+  #light: (title: string, file: string | null) => boolean
   /**
    * Tests that finished since the last take, in group mode.
    *
@@ -703,8 +718,11 @@ export class Recorder {
     this.#now = options.now ?? Date.now
     this.#owners = options.owners
     this.#granularity = options.granularity ?? 'test'
+    this.#light = options.light ?? lightFromEnv()
 
     const scan = options.scan ?? {}
+    // Canonical now: a deployed copy may be gone by build time.
+    this.#relocate = canonicalRules(scan.relocate ?? [])
     const source = options.source
     this.#source = source
     // Projection only: no file is read and no position is resolved here. The
@@ -721,7 +739,7 @@ export class Recorder {
    * boundary produced. It must stay a pure function of that capture, for the same
    * reason the old builder did: a queued source runs it whenever the reply lands.
    */
-  #emit(build: (capture: ProjectedCapture) => ShardRecord | null): void {
+  #emit(build: (capture: ProjectedCapture) => ShardRecord | null, light = false): void {
     this.#windows.commitWindow((capture) => {
       const records: ShardRecord[] = []
       const ordinary = build(capture)
@@ -737,7 +755,7 @@ export class Recorder {
       }
       records.push(...this.#attributed(groups))
       return records.length === 0 ? null : records
-    })
+    }, light)
   }
 
   /**
@@ -782,7 +800,7 @@ export class Recorder {
     return records
   }
 
-  #bucket(kind: 'load' | 'between' | 'teardown'): void {
+  #bucket(kind: 'load' | 'between' | 'teardown', light = false): void {
     this.#emit((capture) => {
       // Reads a service made outside any test (its startup config, a file between
       // tests, at teardown) arrive with this window. Without them a change to that
@@ -798,7 +816,7 @@ export class Recorder {
         ...(reads.length === 0 ? {} : { reads }),
         ...(dirReads.length === 0 ? {} : { dirReads }),
       }
-    })
+    }, light)
   }
 
   /**
@@ -829,6 +847,8 @@ export class Recorder {
     this.#reads.clear()
     this.#dirReads.clear()
     this.#opaque.clear()
+    this.#stamps.clear()
+    this.stampEpoch += 1
     this.#env.clear()
     this.#releaseSink?.()
     this.#releaseSink = null
@@ -839,6 +859,7 @@ export class Recorder {
       pid: this.#pid,
       startedAt: new Date(this.#now()).toISOString(),
       ...(this.#role === undefined ? {} : { role: this.#role }),
+      ...(this.#relocate.length === 0 ? {} : { relocate: this.#relocate }),
     })
   }
 
@@ -901,6 +922,7 @@ export class Recorder {
     this.#windows.commit({
       type: 'loadReads',
       file: spec.file,
+      import: true,
       ...(spec.reads.size === 0 ? {} : { reads: [...spec.reads].sort() }),
       ...(spec.dirReads.size === 0 ? {} : { dirReads: [...spec.dirReads].sort() }),
       ...(spec.env.size === 0 ? {} : { env }),
@@ -968,15 +990,18 @@ export class Recorder {
     // Imports are over, so the spec's import-phase reads are complete. Commit
     // them before the first window: they are a plain record, not a capture.
     this.#flushSpecReads()
+    // This take opens the test's own window, so the mode is chosen here. A group
+    // window holds many tests, so group mode is always counted.
+    const light = this.#granularity === 'test' && this.#light(title, file)
     // The first test's start is the moment the load phase ends: everything the
     // process executed up to here is module import, which is `@load`.
     if (!this.#loadCaptured) {
       this.#loadCaptured = true
-      this.#bucket('load')
+      this.#bucket('load', light)
     } else if (this.#granularity === 'test') {
       // In group mode the gap belongs to the window of the group that follows:
       // the next take covers it (a group window cannot split its own interval).
-      this.#bucket('between')
+      this.#bucket('between', light)
     }
     const key = `${file ?? ''}\u0000${title}`
     const seen = this.#ordinals.get(key) ?? 0
@@ -1090,6 +1115,31 @@ export class Recorder {
   }
 
   /**
+   * Report a test that never started because a hook failed around it.
+   *
+   * No window is taken: there is nothing to attribute, and whatever ran since the
+   * last boundary belongs to the next take.
+   */
+  testCutOff(title: string, file: string | null = null): void {
+    const key = `${file ?? ''}\u0000${title}`
+    const seen = this.#ordinals.get(key) ?? 0
+    this.#ordinals.set(key, seen + 1)
+    this.#windows.commit(cutOffTest(title, file, seen))
+    this.#testCount += 1
+  }
+
+  /** Name every test `file` declares, whether or not it ran. */
+  declared(file: string, titles: string[], skipped: string[] = [], idle: string[] = []): void {
+    this.#windows.commit({
+      type: 'declared',
+      file,
+      titles,
+      ...(skipped.length === 0 ? {} : { skipped }),
+      ...(idle.length === 0 ? {} : { idle }),
+    })
+  }
+
+  /**
    * Drop the open window without recording it.
    *
    * A runner can announce a test and then skip it: Jest emits `test_start`
@@ -1154,6 +1204,17 @@ export class Recorder {
   noteRead(path: string): void {
     if (this.#open !== null) this.#reads.add(path)
     else this.#spec?.reads.add(path)
+  }
+
+  /**
+   * Keep what a file held when it was read, once per version; the shard carries them
+   * to the build. `undefined` marks a file this process wrote: it counts as read and
+   * holds no version of its own.
+   */
+  noteStamp(path: string, sha1: string | undefined): void {
+    const hashes = this.#stamps.get(path) ?? new Set<string>()
+    if (sha1 !== undefined) hashes.add(sha1)
+    this.#stamps.set(path, hashes)
   }
 
   /** Note a directory listing made while a test window is open. */
@@ -1239,13 +1300,26 @@ export class Recorder {
           finishedAt,
           ...(drift === null ? {} : { drift }),
         }
-        if (missing.length === 0 && failed === 0) return end
+        const stamped: ShardRecord[] =
+          this.#stamps.size === 0
+            ? []
+            : [
+                {
+                  type: 'readStamps',
+                  stamps: Object.fromEntries(
+                    [...this.#stamps]
+                      .sort(([a], [b]) => (a < b ? -1 : 1))
+                      .map(([path, hashes]) => [path, [...hashes].sort()]),
+                  ),
+                },
+              ]
+        if (missing.length === 0 && failed === 0) return [...stamped, end]
         const health: ShardHealth = {
           type: 'health',
           ...(missing.length === 0 ? {} : { generatedMissing: [...missing] }),
           ...(failed === 0 ? {} : { failedTakes: failed }),
         }
-        return [health, end]
+        return [...stamped, health, end]
       },
     )
   }

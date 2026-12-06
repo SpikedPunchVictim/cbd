@@ -35,6 +35,7 @@ import {
   granularityFromEnv,
   scanFromEnv,
   realpath,
+  runVariable,
 } from '@spikedpunch/cbd/adapter'
 import {
   fileOf,
@@ -57,8 +58,8 @@ export interface NodeTestHooks {
 
 /** `node:test` exports `beforeEach` etc. as functions with more overloads than we use. */
 export async function installNodeTest(hooks: NodeTestHooks): Promise<void> {
-  const base = process.env.CBD_SHARD
-  if (base === undefined || base === '') return
+  const base = runVariable('CBD_SHARD')
+  if (base === undefined) return
 
   if (process.env.NODE_TEST_CONTEXT === undefined) {
     process.stderr.write(

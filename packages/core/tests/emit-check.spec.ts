@@ -357,6 +357,50 @@ test.group('moduleScopeUnchangedFiles', () => {
     assert.equal(result.files.size, 0)
   })
 
+  test('a changed base tsconfig above the root stops the compiler vouching too', ({ cleanup }) => {
+    // The selection's changes leave out a file above a nested root, but that file
+    // configures the emit all the same.
+    const repo = repoWith({
+      'pkg/src/a.ts': `export interface A { x: number }\nexport const v = 1\n`,
+      'tsconfig.base.json': JSON.stringify({ compilerOptions: { target: 'es2022' } }),
+      'pkg/tsconfig.json': JSON.stringify({ extends: '../tsconfig.base.json' }),
+    })
+    cleanup(repo.cleanup)
+    const root = join(repo.root, 'pkg')
+    repo.write('pkg/src/a.ts', `export interface A { x: number; y: number }\nexport const v = 1\n`)
+    repo.write('tsconfig.base.json', JSON.stringify({ compilerOptions: { target: 'es5', module: 'esnext' } }))
+    const result = moduleScopeUnchangedFiles({
+      root,
+      changes: [modified(root, 'src/a.ts')],
+      entries: [{ glob: join(root, 'src/**'), tsconfig: join(root, 'tsconfig.json'), typescript: PIN }],
+      refs: [repo.head()],
+      mapCommit: repo.head(),
+      worktree: true,
+    })
+    assert.equal(result.files.size, 0)
+  })
+
+  test('a change above the root that configures nothing it uses leaves the verdict', ({ cleanup }) => {
+    const repo = repoWith({
+      'pkg/src/a.ts': `export interface A { x: number }\nexport const v = 1\n`,
+      'pkg/tsconfig.json': JSON.stringify({ compilerOptions: { target: 'es2022' } }),
+      'notes.txt': 'a\n',
+    })
+    cleanup(repo.cleanup)
+    const root = join(repo.root, 'pkg')
+    repo.write('pkg/src/a.ts', `export interface A { x: number; y: number }\nexport const v = 1\n`)
+    repo.write('notes.txt', 'b\n')
+    const result = moduleScopeUnchangedFiles({
+      root,
+      changes: [modified(root, 'src/a.ts')],
+      entries: [{ glob: join(root, 'src/**'), tsconfig: join(root, 'tsconfig.json'), typescript: PIN }],
+      refs: [repo.head()],
+      mapCommit: repo.head(),
+      worktree: true,
+    })
+    assert.deepEqual([...result.files.keys()], [join(root, 'src/a.ts')])
+  })
+
   test('a value change is not reported', ({ cleanup }) => {
     const repo = repoWith({ 'src/a.ts': `export const v = 1\n` })
     cleanup(repo.cleanup)

@@ -39,6 +39,7 @@
  */
 import type { CoverageMap, Selection } from '@spikedpunch/cbd'
 import {
+  namesFile,
   Recorder,
   classifyStatus,
   type Correlator,
@@ -137,6 +138,7 @@ export interface JapaTestEndNode extends JapaTestStartNode {
   hasError: boolean
   isSkipped?: boolean
   isTodo?: boolean
+  skipReason?: string
 }
 
 /**
@@ -164,6 +166,9 @@ export interface JapaEmitter {
  * answer this question the same way.
  */
 export function statusOf(node: JapaTestEndNode): TestStatus {
+  // `--bail` reports what it never ran as skipped. A map leaves skipped tests out,
+  // so nothing would select them again: they are failed, and owed a run.
+  if (node.skipReason === 'Skipped due to bail mode') return 'failed'
   return classifyStatus(node)
 }
 
@@ -214,7 +219,7 @@ export function japaWindowHooks(recorder: Recorder): {
 export function installJapaAdapter(
   emitter: JapaEmitter,
   recorders: readonly Recorder[],
-  options: { correlation?: Correlator } = {},
+  options: { correlation?: Correlator; runner?: JapaRunnerLike } = {},
 ): InstalledAdapter {
   const hooks = recorders.map((recorder) => japaWindowHooks(recorder))
 
@@ -266,6 +271,25 @@ export function installJapaAdapter(
   const finish = (): Promise<void> => {
     if (finished !== null) return finished
     finished = (async () => {
+      guarded(() => {
+        const byFile = new Map<string, { titles: string[]; skipped: string[] }>()
+        for (const suite of options.runner?.suites ?? []) {
+          for (const entry of suite.stack.flatMap((e) => ('tests' in e ? e.tests : [e]))) {
+            const file = absolute(entry.options.meta?.fileName ?? null)
+            if (file === null) continue
+            const found = byFile.get(file) ?? { titles: [], skipped: [] }
+            found.titles.push(entry.options.title)
+            // A todo has no body: it never runs, so it counts with the skipped.
+            if (entry.options.isSkipped === true || entry.options.executor === undefined) {
+              found.skipped.push(entry.options.title)
+            }
+            byFile.set(file, found)
+          }
+        }
+        for (const recorder of recorders) {
+          for (const [file, { titles, skipped }] of byFile) recorder.declared(file, titles, skipped)
+        }
+      })
       // Generated coordinates are fetched here, after the last test and outside
       // every window (`cbd-x2j`). A source that cannot prepare is a no-op.
       for (const recorder of recorders) {
@@ -302,12 +326,80 @@ export function installJapaAdapter(
     })
   }
 
+  /**
+   * A failed `setup` drops every test of its group or suite without a test event.
+   * Unreported, they would be absent from the map and never selected again.
+   */
+  const reportCutOff = (tests: readonly JapaDeclaredTest[]): void => {
+    guarded(() => {
+      for (const { options: declared } of tests) {
+        // `isTodo` is only computed when a test executes; a todo has no body.
+        if (declared.isSkipped === true || declared.executor === undefined) continue
+        for (const recorder of recorders) {
+          recorder.testCutOff(declared.title, absolute(declared.meta?.fileName ?? null))
+        }
+      }
+    })
+  }
+  const setupFailed = (node: JapaFailedNode): boolean =>
+    node.errors?.some((error) => error.phase === 'setup') === true
+  const onGroupFailure = (node: JapaFailedNode): void => {
+    if (!setupFailed(node)) return
+    const file = node.meta?.fileName
+    for (const suite of options.runner?.suites ?? []) {
+      for (const entry of suite.stack) {
+        if (!('tests' in entry) || entry.title !== node.title) continue
+        if (file !== undefined && entry.tests.some((t) => t.options.meta?.fileName !== file)) continue
+        reportCutOff(entry.tests)
+      }
+    }
+  }
+  const onSuiteEnd = (node: JapaFailedNode): void => {
+    if (!setupFailed(node)) return
+    for (const suite of options.runner?.suites ?? []) {
+      if (suite.name !== node.name) continue
+      reportCutOff(suite.stack.flatMap((entry) => ('tests' in entry ? entry.tests : [entry])))
+    }
+  }
+
+  emitter.on('group:end', onGroupFailure as JapaListener)
+  emitter.on('suite:end', onSuiteEnd as JapaListener)
   emitter.on('test:start', onTestStart as JapaListener)
   emitter.on('test:end', onTestEnd as JapaListener)
   emitter.on('group:end', onGroupEnd as JapaListener)
   emitter.on('runner:end', finish as JapaListener)
 
   return { recorders, finish }
+}
+
+/** A declared test, as `runner.suites` holds it. */
+export interface JapaDeclaredTest {
+  options: { title: string; isSkipped?: boolean; executor?: unknown; meta?: { fileName?: string } }
+}
+
+/** The titles declared by the test files `files` names, as the title filter matches them. */
+export function titlesIn(suites: JapaRunnerLike['suites'], files: readonly string[]): string[] {
+  const declared = suites.flatMap((suite) =>
+    suite.stack.flatMap((entry) => ('tests' in entry ? entry.tests : [entry])),
+  )
+  return declared
+    .filter((entry) => namesFile(files, entry.options.meta?.fileName))
+    .map((entry) => entry.options.title)
+}
+
+/** The part of japa's runner that says which tests were declared. */
+export interface JapaRunnerLike {
+  suites: readonly {
+    name: string
+    stack: readonly (JapaDeclaredTest | { title: string; tests: readonly JapaDeclaredTest[] })[]
+  }[]
+}
+
+interface JapaFailedNode {
+  title?: string
+  name?: string
+  meta?: { fileName?: string }
+  errors?: readonly { phase: string }[]
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +417,8 @@ export function installJapaAdapter(
 export interface JapaConfigLike {
   cwd?: string
   filters: { tests?: string[]; files?: string[] }
+  /** japa's live filter, consulted as each test is about to run. */
+  refiner?: { add(layer: 'tests', values: string[]): unknown }
 }
 
 /**
@@ -341,6 +435,7 @@ export function titlesFor(selection: Selection, map: CoverageMap): string[] {
     const entry = map.tests[index]
     if (entry !== undefined) titles.push(entry.title)
   }
+  for (const entry of selection.owed ?? []) titles.push(entry.title)
   return titles
 }
 

@@ -44,6 +44,9 @@ import { collect } from './collect.js'
 import { EXIT } from './exit.js'
 import { findFlaky, type FlakyResult } from './flaky.js'
 import { DEFAULT_KEEP, gc, type GcResult } from './gc.js'
+import { begin, finish, runInSession, update } from './session.js'
+import { compare, verify } from './verify.js'
+import { logSelection, selectionHistory } from './selection-log.js'
 import { versions } from './version.js'
 import {
   batchLines,
@@ -55,7 +58,7 @@ import {
   renderJson,
   selectLines,
   statsLines,
-  summaryLines,
+  summaryLines, shown
 } from './render.js'
 
 export { EXIT } from './exit.js'
@@ -73,24 +76,44 @@ const HELP = `cbd — run the tests that reach the code you changed
 
 Usage:
   cbd --version
-  cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--root <dir>]
-  cbd select  [--since <ref>] [--no-worktree] [--strict] [--commit <sha>]
+  cbd build   [--commit <sha>] [--partial] [--incremental [--base <sha>]] [--full] [--root <dir>] [--variance]
+  cbd select  [--since <ref>] [--no-worktree] [--strict [--allow <code> ...] | --no-strict] [--commit <sha>]
               [--patch <file.diff> | --change <path>:<start>[-<end>]]
               [--emit-selection <path>]
               [--emit-selection-dir <dir> --suite <name>=<glob,...> ...]
-              [--order impact] [--format text|json|summary]
+              [--order impact] [--split <index>/<total> [--split-key <key>]] [--format text|json|summary]
+  cbd select  --commit <sha> --against <sha> [--since <ref>] [--format json]
   cbd explain <file>[:<line>] [--root <dir>] [--format json]
-  cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--format json]
-  cbd reaches --batch <rows.json> [--format json]
-  cbd stats   [--commit <sha>] [--root <dir>] [--format json]
+  cbd reaches <test-title> <file>[:<line>] [--file <test-file>] [--commit <sha>] [--format json]
+  cbd reaches --batch <rows.json> [--commit <sha>] [--format json]
+  cbd stats   [--selections] [--commit <sha>] [--root <dir>] [--format json]
   cbd flaky   [--root <dir>] [--format json]
-  cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental]
-              [--target <host:port|ws://url> [--allow-remote]]
+  cbd collect [--no-select] [--no-build] [--shard <path.ndjson>] [--incremental [--base <sha>]]
+              [--target <host:port|ws://url> [--allow-remote]] [--require-service]
+              [--require-selected] [--allow-failures] [--repeat <n>]
               -- <test command>
+  cbd begin   [--no-select] [--root <dir>] [--format json]
+  cbd run     [--label <name>] -- <test command>
+  cbd finish  [--no-build] [--require-selected] [--allow-failures] [--root <dir>]
+              [--format json]
+  cbd update  --suite <name>=<glob,...> ... [--require-selected] [--allow-failures]
+              [--root <dir>] [--format json] -- <command with {suite}>
+  cbd verify  [--shadow] [--since <ref>] [--root <dir>] [--format json] -- <full test command>
+  cbd doctor  [--commit <sha>] [--root <dir>] [--format json]
   cbd gc      [--keep <n>] [--root <dir>] [--format json]
 
 select exits 0 when it selected a subset and 3 when the answer is "run all",
 so a script can branch without parsing output. Failures exit 1; bad arguments 2.
+It compares the map with the working tree (--no-worktree: with HEAD; --since: from
+that ref). --strict answers "run all" on a warning, such as a dirty or old map;
+--allow names a warning code to accept. --emit-selection writes the file the
+adapters read; --emit-selection-dir writes one per --suite. --split gives job
+<index> of <total> its share, and --split-key fails a job that divided differently.
+
+build merges this commit's shards into its map. A run that looks incomplete carries
+the nearest earlier map forward, as --incremental always does (--base picks which);
+--full builds from the shards alone. --partial accepts the shard of an interrupted
+run. --variance lists the functions a test reached in only some of its recordings.
 --patch and --change ask what a prospective edit would select without applying it:
 the patch is parsed by the same diff reader --since uses, and the changed lines are
 old-side, as a map always is. Patch and --change paths are read relative to --root, the same
@@ -106,15 +129,46 @@ selection runs nothing instead of handing the runner an empty filter.
 CBD's environment: the adapter attaches over CDP instead of reading a socket
 directory. The target is loopback unless --allow-remote says otherwise; the
 collector lock is checked before anything runs.
+--require-service (config "requireService") fails the run and builds nothing when
+no service shard was written: the service never attached. --repeat records the
+command that many times and builds one map from all of them. --require-selected
+(collect, finish and update) exits 1 when a selected test did not run.
+
+begin, run and finish are collect in three steps, for a suite that is several
+commands. begin selects and remembers HEAD; each run records one command under
+that selection, in parallel if wanted; finish builds one map from them. It
+builds nothing when a command failed or recorded nothing, HEAD moved, or the
+tree is dirty, and lists the selected tests that did not run.
+
+update is those three for a map that is kept up to date: it runs the command once
+for each --suite that has a selected test, with {suite} replaced by its name, and
+every suite when the answer is "run all". It runs an edited test file whole, so
+that added tests run too, and stops before running anything on a dirty tree or a
+suite table that would leave out tests which have to run.
+
+--allow-failures (collect, finish and update) updates an existing map although tests
+failed, when every failed command recorded a failed test. The failed tests stay
+owed and the exit status stays non-zero. A command that crashed, was killed or
+failed with every recorded test passing still blocks the build.
+
+verify runs the whole suite and lists the failing tests the selection would have
+skipped; it exits 1 if there is one. With --shadow it exits with the command's own
+status instead, so it can stand in for the test step while you measure.
+select --commit <a> --against <b> shows what
+each of two maps chooses for the changes since <a> (or --since).
+
+doctor lists what stands between the map and a narrow answer one can trust.
 
 gc keeps the newest --keep runs of each kind (default 10) under the state
-directory and removes the rest. It always keeps the map select is using, and
-never touches anything else in .cbd. A run's shards (one per test file
+directory and removes the rest. It always keeps the map select would use here and
+from every local branch and worktree head, and never touches anything else in .cbd. A run's shards (one per test file
 for Jest, Vitest and node:test) are kept or removed together.
 
 reaches answers the question explain asks backwards: does this one test reach this
 file or line? A bare title that names more than one test is refused; --file picks
-one. explain names the tests per function, stats summarises the map.
+one. explain names the tests per function, stats summarises the map, and
+stats --selections counts why selections ran everything. flaky lists tests whose
+outcome changed between maps although nothing they touched did.
 
 The root is the nearest directory upward with a cbd.config.json, else the git
 top level, else the working directory; --root overrides it. The config is
@@ -136,6 +190,19 @@ function configFor(parsed: ParsedArgs): CbdConfig {
 /** One `cbd:` prefix, whether the message came from this package or the core. */
 const said = (message: string): string => (message.startsWith('cbd:') ? message : `cbd: ${message}`)
 
+/** Maps are stored under full shas; one this clone no longer has is taken as written. */
+function fullShas(parsed: ParsedArgs): ParsedArgs {
+  const out = { ...parsed }
+  for (const key of ['commit', 'against', 'base'] as const) {
+    const ref = out[key]
+    if (ref === undefined) continue
+    try {
+      out[key] = headCommit(parsed.root, `${ref}^{commit}`)
+    } catch {}
+  }
+  return out
+}
+
 function output(parsed: ParsedArgs, value: unknown, lines: string[], io: Io): void {
   const rendered = parsed.format === 'json' ? renderJson(value) : lines
   for (const line of rendered) io.out(line)
@@ -152,13 +219,15 @@ function runBuild(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
     ...(parsed.commit === undefined ? {} : { commit: parsed.commit }),
     ...(parsed.partial ? { partial: true } : {}),
     ...(parsed.incremental ? { incremental: true } : {}),
+    ...(parsed.full ? { full: true } : {}),
+    ...(parsed.variance ? { variance: true } : {}),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),
   })
   output(parsed, result, buildLines(result, parsed.root), io)
   return EXIT.ok
 }
 
-function runSelect(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
+function runSelect(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): number {
   const changes = changesFrom(parsed)
   let result: SelectResult
   try {
@@ -168,6 +237,8 @@ function runSelect(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
       ...(changes === undefined ? { worktree: parsed.worktree } : { changes }),
       ...(parsed.order === undefined ? {} : { order: parsed.order }),
       ...(parsed.strict === undefined ? {} : { strict: parsed.strict }),
+      ...(parsed.allow === undefined ? {} : { allow: parsed.allow }),
+      ...(parsed.split === undefined ? {} : { split: parsed.split }),
     })
   } catch (error) {
     // No answer is not "keep the last answer": a runner that ignores our exit
@@ -175,6 +246,24 @@ function runSelect(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
     removeEmittedSelections(parsed)
     throw error
   }
+  if (parsed.split !== undefined && result.selection.mode === 'all') {
+    io.err('cbd: warning: "all" is not split; every job runs the whole suite')
+  }
+  // An `all` answer has no key: that job runs everything, so nothing can fall between shares.
+  if (result.splitKey !== undefined) {
+    if (parsed.splitKey !== undefined && parsed.splitKey !== result.splitKey) {
+      removeEmittedSelections(parsed)
+      io.err(
+        `cbd: this job divided the tests differently (split key ${result.splitKey}, expected ` +
+          `${parsed.splitKey}), so it saw another map or tree; run every test`,
+      )
+      return EXIT.error
+    }
+    io.err(`cbd: split key ${result.splitKey}`)
+  }
+  // `--change` asks "what if"; it is not a run's selection, and a share of one is
+  // not another selection.
+  if (parsed.change === undefined && (parsed.split?.index ?? 1) === 1) logSelection(config, parsed.root, result, io.err)
   for (const warning of result.selection.warnings) io.err(`cbd: warning: ${warning}`)
   for (const note of result.selection.notes ?? []) io.err(`cbd: note: ${note}`)
   // A patch made at the repository top level has top-level paths; under a nested
@@ -228,7 +317,7 @@ function emitSelection(parsed: ParsedArgs, result: SelectResult, io: Io): void {
     }
     return
   }
-  writeSelection(path, result.selected)
+  writeSelection(path, result.selected, result.selection.files)
   io.err(`cbd: wrote ${plural(result.selected.length, 'test')} to ${path}`)
 }
 
@@ -317,13 +406,12 @@ function emitSuiteSelections(parsed: ParsedArgs, result: SelectResult, io: Io): 
 
   const matched = new Map<string, TestEntry[]>()
   const unmatched: TestEntry[] = []
+  const ownersOf = (file: string): Array<{ name: string }> => {
+    const relativePath = relative(parsed.root, file).split(sep).join('/')
+    return suites.filter((suite) => matchesAnyGlob(relativePath, suite.globs) !== null)
+  }
   for (const test of result.selected) {
-    if (test.file === null) {
-      unmatched.push(test)
-      continue
-    }
-    const relativePath = relative(parsed.root, test.file).split(sep).join('/')
-    const owners = suites.filter((suite) => matchesAnyGlob(relativePath, suite.globs) !== null)
+    const owners = test.file === null ? [] : ownersOf(test.file)
     if (owners.length === 0) unmatched.push(test)
     for (const owner of owners) {
       const list = matched.get(owner.name) ?? []
@@ -332,26 +420,42 @@ function emitSuiteSelections(parsed: ParsedArgs, result: SelectResult, io: Io): 
     }
   }
 
+  // A whole file goes by its own path: it may have no test to follow.
+  const matchedFiles = new Map<string, string[]>()
+  const unmatchedFiles: string[] = []
+  for (const path of result.selection.files ?? []) {
+    const owners = ownersOf(path)
+    if (owners.length === 0) unmatchedFiles.push(path)
+    for (const owner of owners) matchedFiles.set(owner.name, [...(matchedFiles.get(owner.name) ?? []), path])
+  }
+  // Adapters refuse a selection that names no test. A suite with only whole files
+  // gets every selected name; those of other suites match nothing in it, or add to it.
+  const write = (path: string, tests: TestEntry[], whole: string[]): void => {
+    writeSelection(path, tests.length === 0 ? result.selected : tests, whole)
+  }
+
   let wrote = 0
   let removed = 0
   for (const file of files) {
     const tests = matched.get(file.name) ?? []
-    if (tests.length === 0) {
+    const whole = matchedFiles.get(file.name) ?? []
+    if (tests.length === 0 && whole.length === 0) {
       if (existsSync(file.path)) {
         unlinkSync(file.path)
         removed += 1
       }
       continue
     }
-    writeSelection(file.path, tests)
+    write(file.path, tests, whole)
     writtenNames.add(basename(file.path))
     wrote += 1
   }
-  if (unmatched.length > 0) {
-    writeSelection(other, unmatched)
+  if (unmatched.length > 0 || unmatchedFiles.length > 0) {
+    write(other, unmatched, unmatchedFiles)
     writtenNames.add('_other.json')
     wrote += 1
-    io.err(`cbd: ${plural(unmatched.length, 'selected test')} matched no suite; wrote ${other}`)
+    const what = unmatched.length > 0 ? plural(unmatched.length, 'selected test') : plural(unmatchedFiles.length, 'file')
+    io.err(`cbd: ${what} matched no suite; wrote ${other}`)
   } else if (existsSync(other)) {
     unlinkSync(other)
     removed += 1
@@ -534,11 +638,35 @@ function runReachesBatch(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
-function runStats(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
+function runStats(cbd: Cbd, config: CbdConfig, parsed: ParsedArgs, io: Io): number {
+  if (parsed.selections) {
+    const history = selectionHistory(config, parsed.root)
+    output(parsed, history.result, history.lines, io)
+    return EXIT.ok
+  }
   const result: StatsResult = cbd.stats(
     parsed.commit === undefined ? {} : { commit: parsed.commit },
   )
   output(parsed, result, statsLines(result, parsed.root), io)
+  return EXIT.ok
+}
+
+function runDoctor(cbd: Cbd, parsed: ParsedArgs, io: Io): number {
+  const result = cbd.doctor(parsed.commit === undefined ? {} : { commit: parsed.commit })
+  const { map, findings } = result
+  const lines = [
+    `map ${map.commit.slice(0, 7)}: ${plural(map.tests, 'test')}, ` +
+      `${plural(map.distance, 'commit')} behind HEAD`,
+    ...findings.flatMap((finding) => [
+      `${finding.code}: ${finding.message}`,
+      ...(finding.paths ?? []).slice(0, 10).map((path) => `  ${shown(parsed.root, path)}`),
+      ...((finding.paths?.length ?? 0) > 10
+        ? [`  and ${String(finding.paths!.length - 10)} more`]
+        : []),
+    ]),
+    ...(findings.length === 0 ? ['nothing to report'] : []),
+  ]
+  output(parsed, result, lines, io)
   return EXIT.ok
 }
 
@@ -575,6 +703,74 @@ function runGc(config: CbdConfig, parsed: ParsedArgs, io: Io): number {
   return EXIT.ok
 }
 
+function runVerify(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
+  const { code, result, lines } = verify(
+    {
+      config,
+      root: parsed.root,
+      cwd: options.cwd,
+      exec: parsed.exec,
+      ...(parsed.since === undefined ? {} : { since: parsed.since }),
+      // With --format json the report is the only thing on stdout.
+      quiet: parsed.format === 'json',
+      shadow: parsed.shadow,
+    },
+    options.err,
+  )
+  output(parsed, result, lines, options)
+  return code
+}
+
+function runCompare(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
+  const { result, lines } = compare({
+    config,
+    root: parsed.root,
+    commit: parsed.commit!,
+    against: parsed.against!,
+    ...(parsed.since === undefined ? {} : { since: parsed.since }),
+    worktree: parsed.worktree,
+  })
+  output(parsed, result, lines, options)
+  return EXIT.ok
+}
+
+function runSession(config: CbdConfig, parsed: ParsedArgs, options: RunOptions): number {
+  // With --format json the report is the only thing on stdout.
+  const quiet = parsed.format === 'json'
+  const session = {
+    config,
+    root: parsed.root,
+    out: quiet ? options.err : options.out,
+    err: options.err,
+  }
+  if (parsed.command === 'run') {
+    return runInSession({
+      ...session,
+      cwd: options.cwd,
+      exec: parsed.exec,
+      ...(parsed.label === undefined ? {} : { label: parsed.label }),
+    })
+  }
+  if (parsed.command === 'begin') return begin({ ...session, select: parsed.select })
+  const judged = {
+    requireSelected: parsed.requireSelected,
+    allowFailures: parsed.allowFailures,
+  }
+  const { code, result, lines } =
+    parsed.command === 'update'
+      ? update({
+          ...session,
+          ...judged,
+          cwd: options.cwd,
+          exec: parsed.exec,
+          suites: parsed.suites!,
+          quiet,
+        })
+      : finish({ ...session, ...judged, build: parsed.build })
+  output(parsed, result, lines, options)
+  return code
+}
+
 function runCollect(
   cbd: Cbd,
   config: CbdConfig,
@@ -592,6 +788,10 @@ function runCollect(
     build: parsed.build,
     incremental: parsed.incremental,
     allowRemote: parsed.allowRemote,
+    requireService: parsed.requireService,
+    requireSelected: parsed.requireSelected,
+    allowFailures: parsed.allowFailures,
+    ...(parsed.repeat === undefined ? {} : { repeat: parsed.repeat }),
     ...(parsed.target === undefined ? {} : { target: parsed.target }),
     ...(parsed.base === undefined ? {} : { base: parsed.base }),
     ...(parsed.shard === undefined ? {} : { shard: parsed.shard }),
@@ -611,7 +811,7 @@ function runCollect(
 export function run(argv: string[], options: RunOptions): number {
   let parsed: ParsedArgs
   try {
-    parsed = parseArgs(argv, options.cwd)
+    parsed = fullShas(parseArgs(argv, options.cwd))
   } catch (error) {
     options.err(said((error as Error).message))
     return EXIT.usage
@@ -630,17 +830,28 @@ export function run(argv: string[], options: RunOptions): number {
       case 'build':
         return runBuild(cbd, parsed, options)
       case 'select':
-        return runSelect(cbd, parsed, options)
+        return parsed.against === undefined
+          ? runSelect(cbd, config, parsed, options)
+          : runCompare(config, parsed, options)
       case 'explain':
         return runExplain(cbd, parsed, options)
       case 'reaches':
         return runReaches(cbd, parsed, options)
       case 'stats':
-        return runStats(cbd, parsed, options)
+        return runStats(cbd, config, parsed, options)
       case 'flaky':
         return runFlaky(config, parsed, options)
       case 'collect':
         return runCollect(cbd, config, parsed, options)
+      case 'begin':
+      case 'run':
+      case 'finish':
+      case 'update':
+        return runSession(config, parsed, options)
+      case 'verify':
+        return runVerify(config, parsed, options)
+      case 'doctor':
+        return runDoctor(cbd, parsed, options)
       case 'gc':
         return runGc(config, parsed, options)
     }

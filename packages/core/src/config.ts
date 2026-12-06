@@ -59,6 +59,9 @@ export interface CbdConfigFile {
   betweenPolicy?: 'all' | 'ignore'
   testFiles?: string[]
   maxAgeCommits?: number
+  maxUpdates?: number
+  refresh?: number
+  maxFullAgeCommits?: number
   strict?: boolean
   stateDir?: string
   /** Directory holding per-commit maps; absolute paths let worktrees share one set. */
@@ -70,6 +73,16 @@ export interface CbdConfigFile {
    * a large single-process suite's recording overhead.
    */
   granularity?: 'test' | 'group'
+  /** `cbd collect` fails, and builds nothing, when the run records no service shard. */
+  requireService?: boolean
+  /** `build` refuses when the map would describe uncommitted changes. */
+  requireClean?: boolean
+  /**
+   * Opt-in: record loop-heavy tests with yes/no coverage, which runs them faster.
+   * `files` are spec-file globs always recorded that way; any other test is, once
+   * its last recorded duration reaches `slowerThanMs` (default 1000).
+   */
+  fastRecording?: { files?: string[]; slowerThanMs?: number }
 }
 
 export interface LoadedConfig {
@@ -91,10 +104,16 @@ const KEYS = new Set([
   'testFiles',
   'testFilePolicy',
   'maxAgeCommits',
+  'maxUpdates',
+  'refresh',
+  'maxFullAgeCommits',
   'strict',
   'stateDir',
   'mapsDir',
   'granularity',
+  'requireService',
+  'fastRecording',
+  'requireClean',
 ])
 
 export function configPath(root: string): string {
@@ -241,11 +260,15 @@ export function parseConfig(raw: unknown, root: string, path: string = configPat
   const mapsDir = file.mapsDir
   if (typeof mapsDir === 'string') checkMapsDir(mapsDir, canonical, `${path} "mapsDir"`)
   const select = selectFrom(file, canonical, path)
+  const fast = fastRecording(file.fastRecording, canonical, path)
   return {
     root: canonical,
     ...(file.stateDir === undefined ? {} : { stateDir: file.stateDir as string }),
     ...(file.mapsDir === undefined ? {} : { mapsDir: file.mapsDir as string }),
     ...(file.granularity === undefined ? {} : { granularity: file.granularity as 'test' | 'group' }),
+    ...(file.requireService === undefined ? {} : { requireService: file.requireService as boolean }),
+    ...(file.requireClean === undefined ? {} : { requireClean: file.requireClean as boolean }),
+    ...(fast === undefined ? {} : { fastRecording: fast }),
     ...(Object.keys(select).length === 0 ? {} : { select }),
   }
 }
@@ -264,7 +287,29 @@ function checkKnownKeys(file: Record<string, unknown>, path: string): void {
   }
 }
 
+function fastRecording(raw: unknown, root: string, path: string): CbdConfig['fastRecording'] {
+  if (raw === undefined) return undefined
+  const where = `${path} "fastRecording"`
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`cbd: ${where} must be an object`)
+  }
+  const { files, slowerThanMs = 1000, ...rest } = raw as Record<string, unknown>
+  const unknown = Object.keys(rest)[0]
+  if (unknown !== undefined) throw new Error(`cbd: ${where} has an unknown key "${unknown}"`)
+  if (typeof slowerThanMs !== 'number' || !(slowerThanMs >= 0)) {
+    throw new Error(`cbd: ${where}.slowerThanMs must be a number of at least 0`)
+  }
+  const globs = strings(files, 'fastRecording.files', path) ?? []
+  return { files: absoluteGlobs(root, globs), slowerThanMs }
+}
+
 function checkScalars(file: Record<string, unknown>, path: string): void {
+  if (file.requireClean !== undefined && typeof file.requireClean !== 'boolean') {
+    throw new Error(`cbd: ${path} "requireClean" must be a boolean`)
+  }
+  if (file.requireService !== undefined && typeof file.requireService !== 'boolean') {
+    throw new Error(`cbd: ${path} "requireService" must be a boolean`)
+  }
   if (file.granularity !== undefined && file.granularity !== 'test' && file.granularity !== 'group') {
     throw new Error(`cbd: ${path} "granularity" must be "test" or "group"`)
   }
@@ -283,6 +328,18 @@ function checkScalars(file: Record<string, unknown>, path: string): void {
       file.maxAgeCommits < 0
     ) {
       throw new Error(`cbd: ${path} "maxAgeCommits" must be a non-negative integer`)
+    }
+  }
+  // `maxUpdates: 0` would expire even a map every test just ran for.
+  for (const [key, min] of [
+    ['maxUpdates', 1],
+    ['maxFullAgeCommits', 0],
+    ['refresh', 1],
+  ] as const) {
+    const value = file[key]
+    if (value === undefined) continue
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
+      throw new Error(`cbd: ${path} "${key}" must be an integer of at least ${String(min)}`)
     }
   }
   if (file.strict !== undefined && typeof file.strict !== 'boolean') {
@@ -441,9 +498,10 @@ function selectFrom(file: Record<string, unknown>, root: string, path: string): 
   if (
     testFilePolicy !== undefined &&
     testFilePolicy !== 'known' &&
+    testFilePolicy !== 'file' &&
     testFilePolicy !== 'all'
   ) {
-    throw new Error(`cbd: ${path} "testFilePolicy" must be "known" or "all"`)
+    throw new Error(`cbd: ${path} "testFilePolicy" must be "known", "file" or "all"`)
   }
   const unknownPolicy = policy(file.unknownPolicy, 'unknownPolicy', path)
   const betweenPolicy = policy(file.betweenPolicy, 'betweenPolicy', path)
@@ -469,6 +527,11 @@ function selectFrom(file: Record<string, unknown>, root: string, path: string): 
   if (unknownPolicy !== undefined) select.unknownPolicy = unknownPolicy
   if (betweenPolicy !== undefined) select.betweenPolicy = betweenPolicy
   if (file.maxAgeCommits !== undefined) select.maxAgeCommits = file.maxAgeCommits as number
+  if (file.maxUpdates !== undefined) select.maxUpdates = file.maxUpdates as number
+  if (file.refresh !== undefined) select.refresh = file.refresh as number
+  if (file.maxFullAgeCommits !== undefined) {
+    select.maxFullAgeCommits = file.maxFullAgeCommits as number
+  }
   if (file.strict !== undefined) select.strict = file.strict as boolean
   return select
 }

@@ -6,7 +6,7 @@
  * policy value outside the two the selector implements is refused too.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { realpath } from '../src/paths.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -184,7 +184,7 @@ test.group('cbd.config.json', () => {
       assert.throws(() => parseConfig({ unknownPolicy: 'maybe' }, root), /"unknownPolicy" must be/)
       assert.throws(
         () => parseConfig({ testFilePolicy: 'every' }, root),
-        /"testFilePolicy" must be "known" or "all"/,
+        /"testFilePolicy" must be "known", "file" or "all"/,
       )
       assert.throws(() => parseConfig({ include: 'src/**' }, root), /"include" must be an array/)
       assert.throws(() => parseConfig({ maxAgeCommits: -1 }, root), /non-negative integer/)
@@ -389,5 +389,39 @@ test('an empty include or exclude is refused instead of matching nothing', () =>
     assert.throws(() => parseConfig({ exclude: [] }, root), /"exclude" must not be empty/)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('fastRecording is off unless named, and its globs are rooted', () => {
+  const root = realpath(mkdtempSync(join(tmpdir(), 'cbd-config-light-')))
+  try {
+    assert.equal(parseConfig({}, root).fastRecording, undefined)
+    assert.deepEqual(parseConfig({ fastRecording: {} }, root).fastRecording, { files: [], slowerThanMs: 1000 })
+    assert.deepEqual(
+      parseConfig({ fastRecording: { files: ['tests/rules*'], slowerThanMs: 250 } }, root).fastRecording,
+      { files: [join(root, 'tests/rules*')], slowerThanMs: 250 },
+    )
+    for (const bad of [true, [], { file: [] }, { files: 'x' }, { slowerThanMs: -1 }, { slowerThanMs: '1' }]) {
+      assert.throws(() => parseConfig({ fastRecording: bad }, root), /fastRecording/, JSON.stringify(bad))
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// An editor validates the file against the shipped schema, so a value the loader
+// takes must not be flagged there.
+test('the schema offers the granularities the loader accepts', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../cbd.config.schema.json', import.meta.url), 'utf8')) as {
+    properties: { granularity: { enum: string[] } }
+  }
+  const { root, cleanup } = tempRoot()
+  try {
+    assert.deepEqual(schema.properties.granularity.enum, ['test', 'group'])
+    for (const granularity of schema.properties.granularity.enum) {
+      assert.equal(parseConfig({ granularity }, root).granularity, granularity)
+    }
+  } finally {
+    cleanup()
   }
 })

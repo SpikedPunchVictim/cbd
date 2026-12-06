@@ -23,10 +23,16 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { buildMap, testsForFunction } from '@spikedpunch/cbd'
-import { parseShard } from '@spikedpunch/cbd/adapter'
+import { parseShard, writeSelection } from '@spikedpunch/cbd/adapter'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const register = pathToFileURL(join(packageRoot, 'dist', 'src', 'register.js')).href
+const reporter = pathToFileURL(join(packageRoot, 'dist', 'src', 'reporter.js')).href
+/** The flags a recording needs: the spec reporter keeps the normal output. */
+const reporting = [
+  '--test-reporter=spec', '--test-reporter-destination=stdout',
+  `--test-reporter=${reporter}`, '--test-reporter-destination=stderr',
+]
 const fixture = join(packageRoot, 'fixture')
 const aFile = join(fixture, 'tests', 'a.test.mjs')
 const bFile = join(fixture, 'tests', 'b.test.mjs')
@@ -46,7 +52,7 @@ function run(dir: string, shard: string, titles?: string[], files: string[] = [a
     env.CBD_SELECTION = selection
   }
   // The fixture deliberately has a failing test; node exits 1 for it.
-  const result = spawnSync(process.execPath, ['--import', register, '--test', ...files], {
+  const result = spawnSync(process.execPath, ['--import', register, '--test', ...reporting, ...files], {
     cwd: fixture,
     env,
     encoding: 'utf8',
@@ -178,7 +184,6 @@ test('selecting a test with subtests still runs its subtests', () => {
   }
 })
 
-const reporter = pathToFileURL(join(packageRoot, 'dist', 'src', 'reporter.js')).href
 
 function runGuarded(titles?: string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'cbd-node-test-guard-'))
@@ -200,8 +205,7 @@ function runGuarded(titles?: string[]) {
       [
         '--import', register,
         '--test',
-        '--test-reporter=spec', '--test-reporter-destination=stdout',
-        `--test-reporter=${reporter}`, '--test-reporter-destination=stderr',
+        ...reporting,
         bFile, subFile,
       ],
       { cwd: fixture, env, encoding: 'utf8' },
@@ -229,4 +233,25 @@ test('a run without a selection passes the guard', () => {
   const result = runGuarded()
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.doesNotMatch(result.stderr, /no test ran/)
+})
+
+// A test the map has never seen has no title to select; its file is what names it.
+test('every test of a file the selection names whole runs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cbd-node-test-whole-'))
+  try {
+    run(dir, join(dir, 'all.ndjson'))
+    const everything = selectedTitles(dir)
+    for (const shard of shardsIn(dir)) rmSync(shard)
+
+    const selection = join(dir, 'whole.json')
+    writeSelection(selection, [{ file: null, title: 'another file also adds' }], [aFile])
+    const env: NodeJS.ProcessEnv = { ...process.env, CBD_SHARD: join(dir, 'run.ndjson'), CBD_SELECTION: selection }
+    delete env.CBD_SOCKET_DIR
+    delete env.NODE_OPTIONS
+    delete env.NODE_TEST_CONTEXT
+    spawnSync(process.execPath, ['--import', register, '--test', ...reporting, aFile, bFile], { cwd: fixture, env })
+    assert.deepEqual(selectedTitles(dir), everything)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

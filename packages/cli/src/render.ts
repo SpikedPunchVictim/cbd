@@ -20,8 +20,7 @@ import type {
   ReachesResult,
   SelectResult,
   StatsResult,
-  TestEntry,
-} from '@spikedpunch/cbd'
+  TestEntry, LinkVariance } from '@spikedpunch/cbd'
 import type { GcResult } from './gc.js'
 
 export const shown = (root: string, path: string): string => {
@@ -84,6 +83,13 @@ function reasonLine(root: string, reason: Reason | ExplainReason): string {
       return `${shown(root, reason.file)} (module scope unchanged at runtime per typescript ${reason.typescript}; file-level selection skipped)`
     case 'binding-read':
       return `${shown(root, reason.file)} (binding-read: only functions read ${reason.binding}, proved side-effect free per typescript ${reason.typescript}; ${plural(reasonTests(reason), 'test')})`
+    case 'refresh':
+      return `oldest evidence (refresh: ${plural(reasonTests(reason), 'test')})`
+    case 'unfinished':
+      return (
+        `${shown(root, reason.file)} was not recorded to the end: ` +
+        `the whole file runs (${plural(reasonTests(reason), 'test')} mapped)`
+      )
     case 'all':
       return reason.file === undefined
         ? reason.why
@@ -96,17 +102,24 @@ export function summaryLines(result: SelectResult): string[] {
   for (const reason of result.selection.reasons) {
     counts.set(reason.kind, (counts.get(reason.kind) ?? 0) + 1)
   }
+  // Owed tests are in the subset without a reason of their own.
+  const owed = result.selection.owed?.length ?? 0
+  if (owed > 0) counts.set('owed', owed)
   const reasons =
     [...counts.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([kind, count]) => `${kind} ${String(count)}`)
       .join(', ') || 'none'
   const map = `${short(result.map.commit)}, ${behind(result.map.distance)}${result.map.dirty ? ', dirty' : ''}`
+  // An owed test that never passed is in the subset but not in the map.
+  const unmapped =
+    result.selection.mode === 'all' ? 0 : result.selected.length - result.selection.tests.length
   return [
     `mode: ${result.selection.mode}`,
     result.selection.mode === 'all'
       ? `selected: all ${String(result.map.tests)}`
-      : `selected: ${String(result.selected.length)} of ${String(result.map.tests)}`,
+      : `selected: ${String(result.selected.length - unmapped)} of ${String(result.map.tests)}` +
+        (unmapped === 0 ? '' : `, plus ${String(unmapped)} owed that the map does not hold`),
     `reasons: ${reasons}`,
     `warnings: ${String(result.selection.warnings.length)}`,
     `ignored: ${String(result.selection.ignored.length)}`,
@@ -123,6 +136,9 @@ export function selectLines(result: SelectResult, root: string): string[] {
     for (const reason of result.selection.reasons) lines.push(`all tests: ${reasonLine(root, reason)}`)
   } else {
     for (const entry of result.selected) lines.push(entryLine(root, entry))
+    for (const file of result.selection.files ?? []) {
+      lines.push(`every test in ${shown(root, file)}, including any not in the map`)
+    }
   }
   const files = plural(result.changes.length, 'changed file')
   const summary = `${short(result.map.commit)}, ${behind(result.map.distance)}`
@@ -143,11 +159,51 @@ export function selectLines(result: SelectResult, root: string): string[] {
   return lines
 }
 
+/** One line per test file: enough to spot an unstable suite. `--format json` names each link. */
+function varianceLines({ compared, links }: LinkVariance, root: string): string[] {
+  const byFile = new Map<string, { links: number; tests: Set<string> }>()
+  for (const { test } of links) {
+    const file = test.file === null ? 'tests with no file' : shown(root, test.file)
+    const at = byFile.get(file) ?? { links: 0, tests: new Set<string>() }
+    byFile.set(file, at)
+    at.links += 1
+    at.tests.add(test.title)
+  }
+  return [
+    compared === 0
+      ? 'variance: no test was recorded more than once, so nothing was compared'
+      : `variance: ${plural(links.length, 'link')} not in every recording, ` +
+        `over ${plural(compared, 'test')} recorded more than once`,
+    ...[...byFile]
+      .sort((a, b) => b[1].links - a[1].links || a[0].localeCompare(b[0]))
+      .map(([file, at]) => `  ${file}: ${plural(at.links, 'link')} in ${plural(at.tests.size, 'test')}`),
+  ]
+}
+
+export const unrunLines = (result: BuildResult, root: string): string[] =>
+  (result.unrun ?? []).map((file) => `never run, selected whole until it does: ${shown(root, file)}`)
+
 export function buildLines(result: BuildResult, root: string): string[] {
   return [
     `map ${shown(root, result.path)}: ${plural(result.tests, 'test')}, ` +
       `${plural(result.files, 'file')} from ${plural(result.shards.length, 'shard')} ` +
       `(${size(result.bytes)})`,
+    ...(result.unseenCode === undefined
+      ? []
+      : [
+          `warning: ran code in ${plural(result.unseenCode.length, 'file')} no diff reports ` +
+            `(ignored by git, or outside the repository; first: ${result.unseenCode[0]!}); the ` +
+            'tests that ran it are selected on every change. Relocate copies of the source, or ' +
+            'exclude generated code.',
+        ]),
+    ...(result.variance === undefined ? [] : varianceLines(result.variance, root)),
+    ...(result.skippedShards === undefined
+      ? []
+      : [
+          `left out ${plural(result.skippedShards.length, 'shard')} of another commit ` +
+            `(first: ${result.skippedShards[0]!.path}, commit ${result.skippedShards[0]!.commit})`,
+        ]),
+    ...unrunLines(result, root),
   ]
 }
 

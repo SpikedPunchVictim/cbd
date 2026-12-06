@@ -8,3 +8,8 @@ console.log('IMPORTED selected.spec.js')
 test('narrow-selected', () => {
   assert.ok(true)
 })
+
+// What a commit adds: no map knows it, so no selection can name its title.
+test('narrow-added', () => {
+  assert.ok(true)
+})
