@@ -457,10 +457,12 @@ read, and a version 2 header carrying a group record is refused.
   of bytes the commit does not hold, and a reverted edit shows in no diff. "Differing" is measured
   against the map's commit, so a commit made between recording and building does not hide an edit.
   The same refusal covers a read joined to its source by a source map or projection, a `package.json`
-  beside code that ran, a symlink standing for a file that ran, a submodule with edits, and a tracked
-  file read during the run that no longer holds the bytes its first read saw (the shard's
-  `readStamps` record carries a SHA-1 per file, for files up to 8 MiB). A failing `git status` is an
-  error, not a clean tree.
+  beside code that ran, a symlink standing for a file or directory that ran, a submodule or nested
+  repository with edits, and a tracked file read during the run that no longer holds the bytes of
+  any read (the shard's `readStamps` record carries a SHA-1 per version of each file the process
+  read, up to 8 MiB, a new one whenever its size or mtime moved between reads; every file named
+  there counts as read, inside a test window or not). Reads made in a service are not fingerprinted.
+  A failing `git status` is an error, not a clean tree.
 
 ---
 
