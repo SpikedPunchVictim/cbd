@@ -647,6 +647,38 @@ test.group('createCbd', () => {
     }
   })
 
+  test('code a test ran from a git submodule is marked as a change no diff reports', () => {
+    const origin = tempRepo()
+    const repo = tempRepo()
+    try {
+      origin.write('x.js', 'exports.f = function f() {\n  return 1\n}\n')
+      origin.write('data.json', '{"a":1}\n')
+      origin.commit('sub')
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('uses sub', () => {})\n")
+      repo.commit('base')
+      repo.git(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', realpath(origin.root), 'sub'])
+      const commit = repo.commit('add sub')
+      writeShard(root, 'run.ndjson', shardText(commit, [
+        { title: 'uses sub', file: spec, touches: [ref(join(root, 'sub/x.js'), 'f@0', 1, 3)], reads: [join(root, 'sub/data.json')] },
+      ]))
+      const cbd = createCbd({ root })
+
+      // The superproject's diff never reports an edit inside it, so the tests are marked.
+      cbd.build({ full: true })
+      assert.ok(Object.keys(loadMap(root, commit).map.opaque ?? {}).some((key) => /sub\/x\.js, which is in a git submodule/.test(key)))
+
+      // A submodule with uncommitted edits is a dirty recording of what ran in it.
+      writeFileSync(join(root, 'sub/data.json'), '{"a":2}\n')
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
+    } finally {
+      repo.cleanup()
+      origin.cleanup()
+    }
+  })
+
   test('a git status that fails is an error, not a clean tree', () => {
     const repo = tempRepo()
     try {

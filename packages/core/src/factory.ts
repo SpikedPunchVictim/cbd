@@ -797,6 +797,22 @@ function repoTop(root: string): string {
   }
 }
 
+/** The submodule directories of the repository at `top`, absolute. */
+function submodulePaths(top: string): string[] {
+  if (!existsSync(join(top, '.gitmodules'))) return []
+  try {
+    return git(top, ['config', '-f', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'])
+      .split('\n')
+      .flatMap((line) => {
+        const path = line.slice(line.indexOf(' ') + 1).trim()
+        return path === '' || !line.includes(' ') ? [] : [resolve(top, path)]
+      })
+  } catch {
+    // No `path` entry matched: no submodule.
+    return []
+  }
+}
+
 /**
  * Mark the tests that ran code no diff can report a change to, and return those
  * files: ones git ignores (a copy of the source with no relocation rule,
@@ -821,10 +837,15 @@ function markUnseenCode(root: string, stateDir: string, map: CoverageMap): strin
   const ran = [...new Set([...Object.keys(map.files), ...map.load.map((ref) => ref[0])])].filter(
     (file) => !inside(file, stateRoot) && !file.split(sep).includes('node_modules'),
   )
+  const modules = submodulePaths(top)
+  const inModule = (file: string): boolean => modules.some((dir) => inside(file, dir))
   const outside = ran.filter(
     (file) => !inside(file, top) && !temps.some((dir) => inside(file, dir)),
   )
-  const candidates = ran.filter((file) => inside(file, top))
+  // The superproject's diff names a submodule, never a file inside it, and
+  // `check-ignore` refuses a path beyond it.
+  const nested = ran.filter((file) => inside(file, top) && inModule(file))
+  const candidates = ran.filter((file) => inside(file, top) && !inModule(file))
   let ignored: string[] = []
   if (candidates.length > 0) {
     try {
@@ -846,6 +867,7 @@ function markUnseenCode(root: string, stateDir: string, map: CoverageMap): strin
   const unseen = [
     ...ignored.map((file) => [file, 'which git ignores'] as const),
     ...outside.map((file) => [file, 'which is outside the repository'] as const),
+    ...nested.map((file) => [file, 'which is in a git submodule'] as const),
   ]
   for (const [file, why] of unseen) {
     const tests = new Set<number>()
@@ -1252,7 +1274,9 @@ export function createCbd(configured: CbdConfig): Cbd {
         // file beside or below it.
         (isResolutionFile(file) && [...executed].some((path) => inside(path, dirname(file)))) ||
         // A link stands for the file it points to, then and now.
-        (links.get(file) ?? []).some(reached)
+        (links.get(file) ?? []).some(reached) ||
+        // A submodule with edits shows as the directory, not the file inside it.
+        [...executed].some((path) => path !== file && inside(path, file))
       const dirtied = uncommitted.filter((file) => inside(file, root) || dependedOn(file))
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied
