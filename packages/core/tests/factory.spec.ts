@@ -5,6 +5,7 @@
  * would prove the wiring but not that `build` writes what `select` later reads.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -681,6 +682,43 @@ test.group('createCbd', () => {
     } finally {
       repo.cleanup()
       origin.cleanup()
+    }
+  })
+
+  test('a read that changed while the tests ran and was restored is refused', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      const data = join(root, 'data/flags.json')
+      const scratch = join(root, 'scratch.json')
+      repo.write('.gitignore', '.cbd/\nscratch.json\n')
+      repo.write('tests/a.spec.ts', "test('reads', () => {})\n")
+      repo.write('data/flags.json', '{"slow":false}\n')
+      const commit = repo.commit('base')
+      writeFileSync(scratch, 'x\n')
+      const sha = (text: string): string => createHash('sha1').update(text).digest('hex')
+      const record = (stamps: Record<string, string>): void => {
+        const lines = shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [data, scratch] }]).split('\n')
+        const end = lines.findIndex((line) => line.includes('"type":"end"'))
+        lines.splice(end, 0, JSON.stringify({ type: 'readStamps', stamps }))
+        writeShard(root, 'run.ndjson', lines.join('\n'))
+      }
+      const cbd = createCbd({ root })
+
+      // Same bytes as at the first read: builds. An ignored scratch file may change freely.
+      record({ [data]: sha('{"slow":false}\n'), [scratch]: sha('before\n') })
+      cbd.build({ full: true })
+
+      // The test saw other bytes than the commit holds, and the tree was put back.
+      record({ [data]: sha('{"slow":true}\n') })
+      assert.throws(
+        () => cbd.build({ full: true }),
+        (error: unknown) =>
+          error instanceof DirtyRecordingError && /data\/flags\.json changed while the tests ran/.test(error.message),
+      )
+    } finally {
+      repo.cleanup()
     }
   })
 

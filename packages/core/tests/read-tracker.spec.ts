@@ -8,6 +8,7 @@
  * that imports the function is the common shape.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   closeSync,
   constants as fsConstants,
@@ -274,6 +275,49 @@ test('the module loader reading code is not a dependency; imported data is', asy
     assert.ok(!reads.includes(cjs), 'a required module was recorded as read')
     assert.ok(reads.includes(data), `imported JSON missing: ${reads.join(', ')}`)
     assert.ok(reads.includes(text), 'a text read of code must stay')
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('fingerprints a file the first time it is read, and keeps that first answer', () => {
+  const tree = makeTree()
+  try {
+    const stamps: Array<[string, string]> = []
+    const stop = installReadTracking({
+      noteRead: () => {},
+      noteReadDir: () => {},
+      noteStamp: (path, sha1) => stamps.push([path, sha1]),
+    })
+    try {
+      esmReadFileSync(tree.file)
+      writeFileSync(tree.file, 'two\n')
+      esmReadFileSync(tree.file)
+    } finally {
+      stop()
+    }
+    assert.deepEqual(stamps, [[tree.file, createHash('sha1').update('one\n').digest('hex')]])
+  } finally {
+    tree.cleanup()
+  }
+})
+
+test('a file that does not exist, and a directory, are not fingerprinted', () => {
+  const tree = makeTree()
+  try {
+    const stamps: string[] = []
+    const stop = installReadTracking({
+      noteRead: () => {},
+      noteReadDir: () => {},
+      noteStamp: (path) => stamps.push(path),
+    })
+    try {
+      existsSync(tree.missing)
+      existsSync(join(tree.root, 'sub'))
+    } finally {
+      stop()
+    }
+    assert.deepEqual(stamps, [])
   } finally {
     tree.cleanup()
   }

@@ -368,8 +368,18 @@ export interface ShardDeclared {
   idle?: string[]
 }
 
+/**
+ * What the files this process read held when it first read them, by SHA-1 of their
+ * bytes. A build compares them with the files it finds afterwards.
+ */
+export interface ShardReadStamps {
+  type: 'readStamps'
+  stamps: Record<string, string>
+}
+
 export type ShardRecord =
   | ShardDeclared
+  | ShardReadStamps
   | ShardHeader
   | ShardScript
   | ShardFunction

@@ -30,7 +30,8 @@
 import fs from 'node:fs'
 import promises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
-import { basename, dirname, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalPath } from './paths.js'
 
@@ -38,6 +39,12 @@ import { canonicalPath } from './paths.js'
 export interface ReadSink {
   noteRead(path: string): void
   noteReadDir(path: string): void
+  /**
+   * What a file held the first time this sink's tracker saw it read, as a SHA-1 of
+   * its bytes. A build compares it with the file it finds afterwards: a file edited
+   * while the tests ran and put back leaves a clean tree and no other trace.
+   */
+  noteStamp?(path: string, sha1: string): void
 }
 
 /** `source` is a copy origin: a file or, for a recursive `cp`, a directory tree. */
@@ -47,9 +54,32 @@ type Target = Record<string, unknown>
 
 interface Installed {
   sink: ReadSink
+  /** Paths already fingerprinted for this sink: the first read is the one that counts. */
+  stamped: Set<string>
 }
 
 const stack: Installed[] = []
+
+/** A file larger than this is not fingerprinted: hashing it would cost more than the read it follows. */
+const STAMP_LIMIT = 8 * 1024 * 1024
+
+/**
+ * The SHA-1 of what `path` holds now, or `undefined` for a directory, a file too
+ * large to be worth it, and one that is missing or unreadable (an existence check).
+ */
+function stampOf(path: string): string | undefined {
+  if (path.split(sep).includes('node_modules')) return undefined
+  suppressed += 1
+  try {
+    const stat = fs.statSync(path)
+    if (!stat.isFile() || stat.size > STAMP_LIMIT) return undefined
+    return createHash('sha1').update(fs.readFileSync(path)).digest('hex')
+  } catch {
+    return undefined
+  } finally {
+    suppressed -= 1
+  }
+}
 let saved: Array<{ target: Target; name: string; original: AnyFn }> | null = null
 let suppressed = 0
 
@@ -136,11 +166,17 @@ function linkPathOf(value: unknown): string | undefined {
 function note(kind: Kind, value: unknown): void {
   if (suppressed > 0) return
   const path = kind === 'link' ? linkPathOf(value) : pathOf(value)
-  const sink = stack[stack.length - 1]?.sink
-  if (path === undefined || sink === undefined) return
+  const installed = stack[stack.length - 1]
+  const sink = installed?.sink
+  if (path === undefined || installed === undefined || sink === undefined) return
   try {
     if (kind === 'dir' || kind === 'source') sink.noteReadDir(path)
     if (kind !== 'dir') sink.noteRead(path)
+    if ((kind === 'file' || kind === 'source') && sink.noteStamp !== undefined && !installed.stamped.has(path)) {
+      installed.stamped.add(path)
+      const sha1 = stampOf(path)
+      if (sha1 !== undefined) sink.noteStamp(path, sha1)
+    }
   } catch {
     // A tracker never breaks the read it is observing.
   }
@@ -262,7 +298,7 @@ function patch(): Array<{ target: Target; name: string; original: AnyFn }> {
  * Patching is process-wide and is restored when the last sink is removed.
  */
 export function installReadTracking(sink: ReadSink): () => void {
-  const entry: Installed = { sink }
+  const entry: Installed = { sink, stamped: new Set() }
   if (stack.length === 0) {
     saved = patch()
     syncBuiltinESMExports()

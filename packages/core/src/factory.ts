@@ -775,6 +775,56 @@ function dirtyAtStart(shards: string[]): Map<string, string> {
   return found
 }
 
+/**
+ * The tracked files a run read that no longer hold what the run saw.
+ *
+ * A file edited while the tests ran and put back leaves a clean tree and no
+ * trace but the fingerprint taken at its first read. Only tracked files are
+ * compared: tests rewrite untracked and ignored ones as a matter of course.
+ */
+function changedReads(top: string, shards: ShardInput[]): string[] {
+  const seen = new Map<string, Set<string>>()
+  for (const input of shards) {
+    for (const record of input.records) {
+      if (record.type !== 'readStamps') continue
+      for (const [path, hash] of Object.entries(record.stamps)) {
+        if (!inside(path, top)) continue
+        const hashes = seen.get(path) ?? new Set<string>()
+        hashes.add(hash)
+        seen.set(path, hashes)
+      }
+    }
+  }
+  if (seen.size === 0) return []
+  // One answer per path, in order: `<sha> blob <size>` when the index holds it as a file.
+  // A name with a line break cannot be asked this way and is compared, which only errs
+  // toward refusing.
+  const paths = [...seen.keys()]
+  const asked = paths.filter((path) => !relative(top, path).includes('\n'))
+  let answers: string[]
+  try {
+    answers = execFileSync('git', ['cat-file', '--batch-check'], {
+      cwd: top,
+      input: `${asked.map((path) => `:${relative(top, path)}`).join('\n')}\n`,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    }).split('\n')
+  } catch (error) {
+    throw new Error(`cbd: git cat-file failed, so the files read cannot be checked: ${String(error).split('\n')[0]}`)
+  }
+  const tracked = [
+    ...asked.filter((_, index) => /^[0-9a-f]+ blob \d+$/.test(answers[index] ?? '')),
+    ...paths.filter((path) => relative(top, path).includes('\n')),
+  ]
+  return tracked
+    .filter((path) => {
+      if (!existsSync(path)) return false
+      const now = createHash('sha1').update(readFileSync(path)).digest('hex')
+      return [...(seen.get(path) ?? [])].some((hash) => hash !== now)
+    })
+    .sort()
+}
+
 /** The files that differ between `commit` and HEAD, absolute. */
 function committedSince(top: string, commit: string): string[] {
   let out: string
@@ -1286,7 +1336,8 @@ export function createCbd(configured: CbdConfig): Cbd {
       const dirtied = uncommitted.filter((file) => inside(file, root) || dependedOn(file))
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied
-      const depended = uncommitted.filter(dependedOn)
+      const reread = changedReads(top, inputs)
+      const depended = [...new Set([...uncommitted.filter(dependedOn), ...reread])].sort()
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
@@ -1486,10 +1537,14 @@ export function createCbd(configured: CbdConfig): Cbd {
           ),
         ]
         const staleNotes =
-          notes.length === 0
+          (reread.length === 0
+            ? ''
+            : ` ${reread.map((file) => relative(root, file)).join(', ')} changed while the tests ran: ` +
+              'the recording read other bytes than the commit holds.') +
+          (notes.length === 0
             ? ''
             : ` Some were edited when a run started and are clean now: delete ` +
-              `${notes.map((note) => relative(root, note)).join(', ')} and the shards beside it.`
+              `${notes.map((note) => relative(root, note)).join(', ')} and the shards beside it.`)
         throw new DirtyRecordingError(
           `cbd: no map built: the recording ran or read files that differ from commit ${commit.slice(0, 7)}: ` +
             `${depended.slice(0, 5).map((file) => relative(root, file)).join(', ')}` +
