@@ -923,6 +923,12 @@ function mapDependencies(map: CoverageMap): { evidence: Set<string>; dirs: strin
   return { evidence, dirs }
 }
 
+/** Whether the map depends on `file`: evidence for it, or a listing of a directory above it. */
+export function mapDependsOn(map: CoverageMap): (file: string) => boolean {
+  const { evidence, dirs } = mapDependencies(map)
+  return (file) => evidence.has(file) || dirs.some((dir) => inside(file, dir))
+}
+
 /**
  * Which changes a diff of the whole repository holds for this project.
  *

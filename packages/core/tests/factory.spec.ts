@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
 import { DirtyRecordingError } from '../src/resolve.js'
-import { createCbd, dirtyFiles, nearestMapCommit, writeStartSnapshot, type BuildResult } from '../src/factory.js'
+import { createCbd, dirtyFiles, mapDependsOn, nearestMapCommit, writeStartSnapshot, type BuildResult } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
 import type { Selection } from '../src/select.js'
@@ -545,6 +545,11 @@ test.group('createCbd', () => {
       const cbd = createCbd({ root })
       cbd.build()
       const selected = (): string[] => cbd.select().selected.map((test) => test.title).sort()
+
+      const depends = mapDependsOn(loadMap(root, commit).map)
+      assert.equal(depends(join(top, 'shared/config.json')), true)
+      assert.equal(depends(join(top, 'packages/bar/deep/x.txt')), true)
+      assert.equal(depends(join(top, 'unrelated/notes.txt')), false)
 
       repo.write('unrelated/notes.txt', 'changed\n')
       assert.deepEqual(selected(), [])

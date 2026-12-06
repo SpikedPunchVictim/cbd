@@ -19,7 +19,7 @@ import {
   type BuildResult,
   type CbdConfig,
 } from '@spikedpunch/cbd'
-import { dirtyFiles, writeStartSnapshot } from '@spikedpunch/cbd/adapter'
+import { dirtyFiles, mapDependsOn, writeStartSnapshot } from '@spikedpunch/cbd/adapter'
 import { suiteLabel } from './args.js'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
@@ -341,7 +341,8 @@ export function update(
   const stateDir = options.config.stateDir ?? '.cbd'
   const within = (file: string): string => relative(root, file).split(sep).join('/')
   // Refused here, not after the suites have run: `finish` builds nothing from a dirty tree.
-  // Outside the root, a change counts when the map saw the file run.
+  // Outside the root, a change counts when the map depends on the file: it ran, or
+  // a test or hook read it, or listed a directory above it.
   const mapAt = (): ReturnType<typeof loadMap>['map'] | undefined => {
     const base = nearestMapCommit(root, stateDir, options.config.mapsDir)
     return base === undefined
@@ -350,9 +351,9 @@ export function update(
   }
   const changed = dirtyFiles(root, stateDir, options.config.mapsDir)
   const outside = changed.some((file) => within(file).startsWith('../')) ? mapAt() : undefined
-  const ran = new Set([...(outside?.seen ?? []), ...Object.keys(outside?.files ?? {})])
+  const depends = outside === undefined ? () => false : mapDependsOn(outside)
   const dirty = changed
-    .filter((file) => !within(file).startsWith('../') || ran.has(file))
+    .filter((file) => !within(file).startsWith('../') || depends(file))
     .map(within)
   if (dirty.length > 0) {
     throw new Error(
