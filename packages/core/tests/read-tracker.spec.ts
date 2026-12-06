@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
+  appendFileSync,
   closeSync,
   constants as fsConstants,
   copyFileSync,
@@ -21,12 +22,15 @@ import {
   openSync,
   readFileSync as esmReadFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { realpath } from '../src/paths.js'
-import { copyFile, cp, open as openHandle, readdir, readFile, readlink } from 'node:fs/promises'
+import { copyFile, cp, open as openHandle, readdir, readFile, readlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
@@ -283,7 +287,7 @@ test('the module loader reading code is not a dependency; imported data is', asy
 test('fingerprints a file each time it holds other bytes than at the last read', () => {
   const tree = makeTree()
   try {
-    const stamps: Array<[string, string]> = []
+    const stamps: Array<[string, string | undefined]> = []
     const stop = installReadTracking({
       noteRead: () => {},
       noteReadDir: () => {},
@@ -292,7 +296,8 @@ test('fingerprints a file each time it holds other bytes than at the last read',
     try {
       esmReadFileSync(tree.file)
       esmReadFileSync(tree.file)
-      writeFileSync(tree.file, 'two\n')
+      // Another process, which the tracker cannot see: an outside edit.
+      execFileSync(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(tree.file)}, 'two\\n')`])
       esmReadFileSync(tree.file)
     } finally {
       stop()
@@ -307,6 +312,59 @@ test('fingerprints a file each time it holds other bytes than at the last read',
     tree.cleanup()
   }
 })
+
+const WRITERS: Array<[string, (file: string, text: string, spare: string) => void | Promise<void>]> = [
+  ['writeFileSync', (file, text) => writeFileSync(file, text)],
+  ['promises.writeFile', (file, text) => writeFile(file, text)],
+  ['appendFileSync after truncating', (file, text) => {
+    writeFileSync(file, '')
+    appendFileSync(file, text)
+  }],
+  ['openSync for writing', (file, text) => {
+    const fd = openSync(file, 'w')
+    writeSync(fd, text)
+    closeSync(fd)
+  }],
+  ['copyFileSync onto it', (file, text, spare) => {
+    writeFileSync(spare, text)
+    copyFileSync(spare, file)
+  }],
+  ['renameSync onto it', (file, text, spare) => {
+    writeFileSync(spare, text)
+    renameSync(spare, file)
+  }],
+]
+
+for (const [name, write] of WRITERS) {
+  test(`a file this process rewrites with ${name} keeps only the version it began with`, async () => {
+    // A test that swaps a fixture, runs code against it and puts it back is its own edit,
+    // not one made behind its back: the versions after its first write are not fingerprinted.
+    const tree = makeTree()
+    try {
+      const stamps: Array<[string, string | undefined]> = []
+      const stop = installReadTracking({
+        noteRead: () => {},
+        noteReadDir: () => {},
+        noteStamp: (path, sha1) => stamps.push([path, sha1]),
+      })
+      try {
+        esmReadFileSync(tree.file)
+        await write(tree.file, 'two\n', join(tree.root, 'spare.txt'))
+        esmReadFileSync(tree.file)
+        await write(tree.file, 'one\n', join(tree.root, 'spare.txt'))
+        esmReadFileSync(tree.file)
+      } finally {
+        stop()
+      }
+      const real = stamps.flatMap(([, sha1]) => (sha1 === undefined ? [] : [sha1]))
+      assert.deepEqual(real, [createHash('sha1').update('one\n').digest('hex')])
+      // The path still counts as read.
+      assert.ok(stamps.some(([path, sha1]) => path === tree.file && sha1 === undefined))
+    } finally {
+      tree.cleanup()
+    }
+  })
+}
 
 test('a file that does not exist, and a directory, are not fingerprinted', () => {
   const tree = makeTree()

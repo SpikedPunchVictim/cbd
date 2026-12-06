@@ -196,6 +196,28 @@ test('every fingerprint of a file read, in or out of a window, reaches the shard
   }
 })
 
+test('a file this process wrote is recorded as read with no version of its own', () => {
+  const tree = makeTree()
+  try {
+    const sink = new StringSink()
+    const recorder = new Recorder({ source: scriptedSource([payload(tree.url, {})]), sink, commit: 'c0ffee' })
+    recorder.runStart()
+    recorder.testStart('one', null)
+    recorder.noteStamp('/fixture.json', 'aaa')
+    recorder.noteStamp('/fixture.json', undefined)
+    recorder.noteStamp('/written-first.json', undefined)
+    recorder.testEnd('one', 'passed')
+    recorder.runEnd()
+    const stamps = parseShard(sink.text).find((record) => record.type === 'readStamps')
+    assert.deepEqual(stamps?.type === 'readStamps' ? stamps.stamps : null, {
+      '/fixture.json': ['aaa'],
+      '/written-first.json': [],
+    })
+  } finally {
+    tree.cleanup()
+  }
+})
+
 test('a second run on the same recorder does not carry the first run\'s fingerprints', () => {
   const tree = makeTree()
   try {

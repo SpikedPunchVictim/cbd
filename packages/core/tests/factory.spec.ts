@@ -887,6 +887,12 @@ test.group('createCbd', () => {
           error instanceof DirtyRecordingError && /data\/flags\.json changed while the tests ran/.test(error.message),
       )
 
+      // A file the run wrote itself holds no version to compare, so restoring it passes.
+      record({ [data]: [sha('{"slow":false}\n')], [scratch]: [] })
+      cbd.build({ full: true })
+      record({ [data]: [] })
+      cbd.build({ full: true })
+
       // A later read of the same file saw the commit's bytes again: the earlier answer still counts.
       record({ [data]: [sha('{"slow":true}\n'), sha('{"slow":false}\n')] })
       assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)

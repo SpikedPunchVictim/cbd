@@ -44,8 +44,11 @@ export interface ReadSink {
    * once for each change of bytes between reads. A build compares them with the
    * file it finds afterwards: a file edited while the tests ran and put back leaves
    * a clean tree and no other trace.
+   *
+   * `undefined` says this process wrote the file itself: the bytes it reads from then
+   * on are its own doing, so they are not fingerprinted, but the path was read.
    */
-  noteStamp?(path: string, sha1: string): void
+  noteStamp?(path: string, sha1: string | undefined): void
 }
 
 /** `source` is a copy origin: a file or, for a recursive `cp`, a directory tree. */
@@ -57,6 +60,8 @@ interface Installed {
   sink: ReadSink
   /** The file's size and mtime when last fingerprinted for this sink: unchanged, it is not hashed again. */
   stamped: Map<string, string>
+  /** Paths this process has written: a test's own edits are not an outside change. */
+  written: Set<string>
 }
 
 const stack: Installed[] = []
@@ -130,6 +135,30 @@ const SOURCE_PROMISES = ['copyFile', 'cp'] as const
 // A link's own path, not what it points at: `canonicalPath` would follow it to the target.
 const LINK_FS = ['readlinkSync', 'readlink'] as const
 const LINK_PROMISES = ['readlink'] as const
+// Calls that change the file named by the argument at each index.
+const WRITE_FS: Record<string, readonly number[]> = {
+  writeFileSync: [0],
+  writeFile: [0],
+  appendFileSync: [0],
+  appendFile: [0],
+  createWriteStream: [0],
+  truncateSync: [0],
+  truncate: [0],
+  copyFileSync: [1],
+  copyFile: [1],
+  cpSync: [1],
+  cp: [1],
+  renameSync: [0, 1],
+  rename: [0, 1],
+}
+const WRITE_PROMISES: Record<string, readonly number[]> = {
+  writeFile: [0],
+  appendFile: [0],
+  truncate: [0],
+  copyFile: [1],
+  cp: [1],
+  rename: [0, 1],
+}
 const DIR_FS = ['readdirSync', 'readdir', 'opendirSync', 'opendir'] as const
 const FILE_PROMISES = ['readFile', 'stat', 'lstat', 'access'] as const
 const DIR_PROMISES = ['readdir', 'opendir'] as const
@@ -168,6 +197,18 @@ function linkPathOf(value: unknown): string | undefined {
   return join(canonicalPath(dirname(resolved)), basename(resolved))
 }
 
+/** The identity kept for a path this process has written, which is never hashed. */
+const OWN_WRITE = 'written'
+
+/** Remember that this process writes `value`; its later versions are its own. */
+function noteWrite(value: unknown): void {
+  if (suppressed > 0) return
+  const path = pathOf(value)
+  const installed = stack[stack.length - 1]
+  if (path === undefined || installed === undefined) return
+  installed.written.add(path)
+}
+
 function note(kind: Kind, value: unknown): void {
   if (suppressed > 0) return
   const path = kind === 'link' ? linkPathOf(value) : pathOf(value)
@@ -178,10 +219,17 @@ function note(kind: Kind, value: unknown): void {
     if (kind === 'dir' || kind === 'source') sink.noteReadDir(path)
     if (kind !== 'dir') sink.noteRead(path)
     if ((kind === 'file' || kind === 'source') && sink.noteStamp !== undefined) {
-      const stamp = stampOf(path, installed.stamped.get(path))
-      if (stamp !== undefined) {
-        installed.stamped.set(path, stamp.identity)
-        if (stamp.sha1 !== undefined) sink.noteStamp(path, stamp.sha1)
+      if (installed.written.has(path)) {
+        if (installed.stamped.get(path) !== OWN_WRITE) {
+          installed.stamped.set(path, OWN_WRITE)
+          sink.noteStamp(path, undefined)
+        }
+      } else {
+        const stamp = stampOf(path, installed.stamped.get(path))
+        if (stamp !== undefined) {
+          installed.stamped.set(path, stamp.identity)
+          if (stamp.sha1 !== undefined) sink.noteStamp(path, stamp.sha1)
+        }
       }
     }
   } catch {
@@ -238,17 +286,33 @@ function opensForRead(flags: unknown): boolean {
   return true
 }
 
+/** Whether `open` flags permit writing: any `w`, `a` or `+` mode, or a write access mode. */
+function opensForWrite(flags: unknown): boolean {
+  if (typeof flags === 'number') return (flags & 3) !== fs.constants.O_RDONLY
+  if (typeof flags === 'string') return /^[wa]/.test(flags) || flags.includes('+')
+  return false
+}
+
 /** `open` wrapper: the path is a read only when the flags allow reading. */
 function wrapOpen(original: AnyFn): AnyFn {
   const wrapper = function (this: unknown, ...args: unknown[]): unknown {
     // `open(path, cb)` and `open(path, flags, cb)`: a function is not flags.
     const flags = typeof args[1] === 'function' ? undefined : args[1]
+    if (opensForWrite(flags)) noteWrite(args[0])
     if (opensForRead(flags) && !(suppressed === 0 && loadsCode(args[0], wrapper))) {
       note('file', args[0])
     }
     return original.apply(this, args)
   }
   return wrapper
+}
+
+/** A write wrapper: the file at each named argument is this process's own from here on. */
+function wrapWrite(original: AnyFn, indexes: readonly number[]): AnyFn {
+  return function (this: unknown, ...args: unknown[]): unknown {
+    for (const index of indexes) noteWrite(args[index])
+    return original.apply(this, args)
+  }
 }
 
 function patch(): Array<{ target: Target; name: string; original: AnyFn }> {
@@ -291,6 +355,17 @@ function patch(): Array<{ target: Target; name: string; original: AnyFn }> {
       target[name] = wrap(original as AnyFn, kind)
     }
   }
+  const wrapWrites = (target: Target, calls: Record<string, readonly number[]>): void => {
+    for (const [name, indexes] of Object.entries(calls)) {
+      const original = target[name]
+      if (typeof original !== 'function') continue
+      originals.push({ target, name, original: original as AnyFn })
+      target[name] = wrapWrite(original as AnyFn, indexes)
+    }
+  }
+  wrapWrites(fs as unknown as Target, WRITE_FS)
+  wrapWrites(promises as unknown as Target, WRITE_PROMISES)
+  if (fsPromises !== (promises as unknown as Target)) wrapWrites(fsPromises, WRITE_PROMISES)
   wrapOpens(fs as unknown as Target, OPEN_FS)
   wrapOpens(promises as unknown as Target, OPEN_PROMISES)
   if (fsPromises !== (promises as unknown as Target)) wrapOpens(fsPromises, OPEN_PROMISES)
@@ -305,7 +380,7 @@ function patch(): Array<{ target: Target; name: string; original: AnyFn }> {
  * Patching is process-wide and is restored when the last sink is removed.
  */
 export function installReadTracking(sink: ReadSink): () => void {
-  const entry: Installed = { sink, stamped: new Map() }
+  const entry: Installed = { sink, stamped: new Map(), written: new Set() }
   if (stack.length === 0) {
     saved = patch()
     syncBuiltinESMExports()

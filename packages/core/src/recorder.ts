@@ -1203,10 +1203,14 @@ export class Recorder {
     else this.#spec?.reads.add(path)
   }
 
-  /** Keep what a file held the first time it was read; the shard carries it to the build. */
-  noteStamp(path: string, sha1: string): void {
+  /**
+   * Keep what a file held when it was read, once per version; the shard carries them
+   * to the build. `undefined` marks a file this process wrote: it counts as read and
+   * holds no version of its own.
+   */
+  noteStamp(path: string, sha1: string | undefined): void {
     const hashes = this.#stamps.get(path) ?? new Set<string>()
-    hashes.add(sha1)
+    if (sha1 !== undefined) hashes.add(sha1)
     this.#stamps.set(path, hashes)
   }
 

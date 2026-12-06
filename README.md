@@ -469,7 +469,8 @@ overrides it; `--config` selects the config file.
   `package.json` beside or above code that ran, a symlink standing for a file (or a directory) that
   ran, a git submodule or nested repository with edits, and a tracked file the tests read, in a test
   or outside one, that held other bytes at any read than it does at build time (an edit made and
-  undone during the run). A refused `collect` removes the shards and note it wrote, so they do not
+  undone during the run; a test's own writes to a file through `fs` are not such an edit, a child
+  process's are). A refused `collect` removes the shards and note it wrote, so they do not
   block the next build, with or without `requireClean`. `cbd build` stops with an error when
   `git status` itself fails, rather than treating the tree as clean.
 - A map that is dirty only in other files, or older than `maxAgeCommits`, warns, and with `strict`
