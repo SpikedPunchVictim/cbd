@@ -652,32 +652,46 @@ export function nearestMapCommit(
  * commit, and either may have evidence recorded against it.
  */
 export function dirtyFiles(root: string, stateDir: string, mapsDir: string | undefined): string[] {
+  let top: string
   try {
-    const out = git(root, ['status', '--porcelain', '-z', '--untracked-files=all'])
-    const top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
-    const stateRoot = resolve(root, stateDir)
-    const mapsRoot = mapsDir === undefined ? stateRoot : resolve(root, mapsDir)
-    const entries = out.split('\0')
-    const files = new Set<string>()
-    for (let i = 0; i < entries.length; i += 1) {
-      const entry = entries[i]!
-      if (entry.length < 4) continue
-      const paths = [entry.slice(3)]
-      // A rename or copy is followed by its source path in the next field.
-      if (entry[0] === 'R' || entry[0] === 'C' || entry[1] === 'R' || entry[1] === 'C') {
-        i += 1
-        if (entries[i] !== undefined && entries[i] !== '') paths.push(entries[i]!)
-      }
-      for (const path of paths) {
-        const absolute = resolve(top, path)
-        if (inside(absolute, stateRoot) || inside(absolute, mapsRoot)) continue
-        files.add(absolute)
-      }
-    }
-    return [...files].sort()
+    top = git(root, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '')
   } catch {
+    // Not a repository: there is no commit for anything to differ from.
     return []
   }
+  // A failure here is not a clean tree: every dirty check downstream would pass.
+  let out: string
+  try {
+    out = execFileSync('git', ['status', '--porcelain', '-z', '--untracked-files=all'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // The listing grows with the untracked files; a cap would end the run on a large tree.
+      maxBuffer: Infinity,
+    })
+  } catch (error) {
+    throw new Error(`cbd: git status failed, so the uncommitted files are unknown: ${(error as Error).message.split('\n')[0]}`)
+  }
+  const stateRoot = resolve(root, stateDir)
+  const mapsRoot = mapsDir === undefined ? stateRoot : resolve(root, mapsDir)
+  const entries = out.split('\0')
+  const files = new Set<string>()
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!
+    if (entry.length < 4) continue
+    const paths = [entry.slice(3)]
+    // A rename or copy is followed by its source path in the next field.
+    if (entry[0] === 'R' || entry[0] === 'C' || entry[1] === 'R' || entry[1] === 'C') {
+      i += 1
+      if (entries[i] !== undefined && entries[i] !== '') paths.push(entries[i]!)
+    }
+    for (const path of paths) {
+      const absolute = resolve(top, path)
+      if (inside(absolute, stateRoot) || inside(absolute, mapsRoot)) continue
+      files.add(absolute)
+    }
+  }
+  return [...files].sort()
 }
 
 /**
@@ -689,12 +703,7 @@ export function dirtyFiles(root: string, stateDir: string, mapsDir: string | und
  */
 function symlinkTargets(top: string, commit: string): Map<string, string[]> {
   const found = new Map<string, string[]>()
-  let raw: string
-  try {
-    raw = git(top, ['diff', '--raw', '--no-renames', '-z', commit, '--'])
-  } catch {
-    return found
-  }
+  const raw = git(top, ['diff', '--raw', '--no-renames', '-z', commit, '--'])
   const fields = raw.split('\0')
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [oldMode, newMode, oldSha] = fields[i]!.slice(1).split(' ')

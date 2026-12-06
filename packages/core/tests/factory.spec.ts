@@ -17,12 +17,12 @@ import {
 } from 'node:fs'
 import { realpath } from '../src/paths.js'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
 import { DirtyRecordingError } from '../src/resolve.js'
-import { createCbd, nearestMapCommit, writeStartSnapshot, type BuildResult } from '../src/factory.js'
+import { createCbd, dirtyFiles, nearestMapCommit, writeStartSnapshot, type BuildResult } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
 import type { Selection } from '../src/select.js'
@@ -644,6 +644,30 @@ test.group('createCbd', () => {
       assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
     } finally {
       repo.cleanup()
+    }
+  })
+
+  test('a git status that fails is an error, not a clean tree', () => {
+    const repo = tempRepo()
+    try {
+      repo.write('a.txt', 'a\n')
+      repo.commit('base')
+      repo.write('b.txt', 'b\n')
+      assert.deepEqual(dirtyFiles(repo.root, '.cbd', undefined).map((file) => basename(file)), ['b.txt'])
+
+      writeFileSync(join(repo.root, '.git', 'index'), 'not an index')
+      assert.throws(() => dirtyFiles(repo.root, '.cbd', undefined), /^Error: cbd: git status failed/)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('outside a repository nothing differs from a commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cbd-nogit-'))
+    try {
+      assert.deepEqual(dirtyFiles(dir, '.cbd', undefined), [])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
