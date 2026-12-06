@@ -451,7 +451,11 @@ read, and a version 2 header carrying a group record is refused.
   `cbd build` (and by `cbd collect`, which builds in the same process). A missing rule
   makes a path unknown, which escalates to `mode: all`; it never under-selects.
 - A shard with no `end` record was interrupted: `cbd build` refuses it unless `--partial`, and says so.
-- A shard from a dirty tree is accepted but its map is marked `dirty`; selection warns.
+- A shard from a dirty tree is accepted but its map is marked `dirty`; selection warns. Where a
+  differing file is one the tests ran, loaded, read or listed, the map also names it in
+  `dirtyEvidence` and every selection answers all: line numbers and behaviour are those of bytes the
+  commit does not hold, and a reverted edit shows in no diff. "Differing" is measured against the
+  map's commit, so a commit made between recording and building does not hide an edit.
 
 ---
 

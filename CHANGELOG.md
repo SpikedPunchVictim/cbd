@@ -23,6 +23,10 @@ until a tag is pushed and the publish workflow runs.
 - **A file read or directory listed outside `--root` was not recorded**, so changing it selected
   nothing: a **miss** in monorepo packages. Everything inside the repository now counts. Record
   again.
+- **A map recorded over uncommitted edits missed tests.** Its line numbers were the edited file's,
+  filed under the commit, so a later change could land on the wrong function: a **miss**. Such a map
+  now runs everything until rebuilt from committed files, and `collect` builds nothing if HEAD moved
+  while the tests ran.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `cbd run` stops when another `begin` or `update` replaced its session while the command ran.

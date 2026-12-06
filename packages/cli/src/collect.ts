@@ -42,6 +42,7 @@ import {
   StaleShardError,
   allowRemoteFromEnv,
   assertInspectorUnheld,
+  headCommit,
   loadMap,
   mapPath,
   nearestMapCommit,
@@ -480,6 +481,12 @@ export function collect(options: CollectOptions): number {
         'cbd: no service shard was recorded, so the service was never attached; no map was ' +
           'built. Check that it starts with the instrument and the same CBD_SOCKET_DIR.',
       )
+      return EXIT.error
+    }
+    // The shards describe the tree the run started on; a map filed under either
+    // commit could put a function on the wrong lines.
+    if (options.build && wroteShard && headCommit(options.root) !== options.commit) {
+      err('cbd: HEAD moved while the tests ran, so no map was built; collect again')
       return EXIT.error
     }
     // A failed run is an incomplete recording: the tests that failed are not in

@@ -456,7 +456,12 @@ overrides it; `--config` selects the config file.
   process or a separately started service, so `alwaysSelect` remains the escape hatch for those.
 - A shard whose source bytes changed since recording is refused (`StaleShardError`) rather than
   mapped to the wrong offsets.
-- A map that is dirty or older than `maxAgeCommits` warns, and with `strict` escalates to all.
+- A map recorded over uncommitted changes to files the tests ran or read runs **all** tests, naming
+  the files, until a build from committed files replaces it. `collect` builds no map if HEAD moved
+  while the tests ran. If your suite writes files into the repository and reads them, ignore them in
+  git, or every selection answers all.
+- A map that is dirty only in other files, or older than `maxAgeCommits`, warns, and with `strict`
+  escalates to all.
 - An **incremental** map carries a test that was not re-run only when its spec file is unchanged and
   every function it ran in a changed file can be found there again, none of them module-level code. A
   file whose evidence could not be carried is marked partial, and any change to it runs everything.

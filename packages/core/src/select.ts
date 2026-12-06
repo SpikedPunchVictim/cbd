@@ -42,6 +42,7 @@ export type AllWhy =
   | 'no-map'
   | 'test-file'
   | 'load-read'
+  | 'dirty-recording'
   | 'always-unknown'
   | 'config-changed'
   | 'resolution'
@@ -796,6 +797,10 @@ export function select(
   // config. Charging it to every changed file told a consumer that sources and
   // tests had changed the config, and skipped their own reasons.
   if (config.configChanged === true) forceAll('config-changed', config.configFile)
+
+  // A map recorded over uncommitted edits has line numbers and behaviour its
+  // commit does not, and a reverted edit shows in no diff.
+  for (const file of map.dirtyEvidence ?? []) forceAll('dirty-recording', file)
 
   // A rename reports its new path and a synthetic deletion of the old one, so a
   // `package.json` moved or renamed away reaches rule 1b twice; answer it once.

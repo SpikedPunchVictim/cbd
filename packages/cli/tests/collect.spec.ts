@@ -388,10 +388,33 @@ test.group('cbd collect', () => {
 
       assert.equal(result.code, EXIT.ok)
       const map = loadMap(root, head).map
-      assert.deepEqual(map.tests.map((entry) => entry.title).sort(), ['adds', 'subtracts'])
+      // A base recorded over an edit answers all, so everything the runner has ran.
+      assert.deepEqual(map.tests.map((entry) => entry.title).sort(), ['adds', 'reads', 'subtracts'])
       assert.deepEqual(map.partial, [b])
       const later = invoke(root, 'select', '--change', 'src/b.ts:1')
       assert.equal(later.code, EXIT.all)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('a commit made while the tests run builds no map', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      const committing = join(root, '.cbd', 'commit-and-run.mjs')
+      writeFileSync(
+        committing,
+        `import { execFileSync } from 'node:child_process'
+execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'during', '--allow-empty'])
+process.argv.splice(1, 1)
+await import(${JSON.stringify(pathToFileURL(join(root, runner)).href)})
+`,
+      )
+      const head = repo.git(['rev-parse', 'HEAD']).trim()
+      const result = invoke(root, 'collect', '--no-select', '--', process.execPath, committing, runner, join(root, 'log.ndjson'), a, spec)
+      assert.equal(result.code, EXIT.error)
+      assert.match(result.err.join(" "), /HEAD moved/)
+      assert.throws(() => loadMap(root, head))
     } finally {
       cleanup()
     }

@@ -524,6 +524,52 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a map recorded over uncommitted edits answers all, even after they are reverted', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      const record = (): void => {
+        writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)] }]))
+      }
+      // An edit to a file no test depends on is not held against the map.
+      repo.write('notes.md', 'draft\n')
+      record()
+      cbd.build({ full: true })
+      assert.equal(loadMap(repo.root, commit).map.dirtyEvidence, undefined)
+      rmSync(join(repo.root, 'notes.md'))
+
+      // These line numbers are the edited file's, not the commit's.
+      repo.write('src/a.ts', '// new line\nexport function add(a, b) {\n  return a + b;\n}\n')
+      record()
+      cbd.build({ full: true })
+      const edited = cbd.select().selection
+      assert.equal(edited.mode, 'all')
+      assert.deepEqual(edited.reasons.filter((reason) => reason.kind === 'all'), [{ kind: 'all', why: 'dirty-recording', file: a }])
+      repo.git(['checkout', '--', 'src/a.ts'])
+      assert.equal(cbd.select().selection.mode, 'all')
+
+      record()
+      cbd.build({ full: true })
+      assert.equal(cbd.select().selection.mode, 'subset')
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('edits committed between the recording and the build count as uncommitted', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      repo.write('src/a.ts', '// new line\nexport function add(a, b) {\n  return a + b;\n}\n')
+      writeShard(repo.root, 'run.ndjson', shardText(commit, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 2, 4)] }]))
+      repo.commit('while the tests ran')
+      const cbd = createCbd({ root: repo.root })
+      cbd.build({ commit })
+      assert.equal(cbd.select().selection.mode, 'all')
+    } finally {
+      cleanup()
+    }
+  })
+
   test('an incremental build owes a declared test that no map has a result for', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
@@ -787,8 +833,8 @@ test.group('createCbd', () => {
         adds: ref(a, 'add@0', 1, 3),
         subtracts: ref(other, 'sub@0', 1, 3),
       }
-      const record = (at: string, titles: string[]): void => {
-        writeShard(repo.root, 'run.ndjson', shardText(head, titles.map((title) => (
+      const record = (at: string, titles: string[], commit = head): void => {
+        writeShard(repo.root, 'run.ndjson', shardText(commit, titles.map((title) => (
           { title, file: spec, touches: [touching[title]!] }
         ))))
       }
@@ -798,17 +844,20 @@ test.group('createCbd', () => {
       assert.notEqual(commit, head)
 
       repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
-      record('second', ['adds'])
+      const edited = repo.commit('edit a')
+      record('second', ['adds'], edited)
       cbd.build({ incremental: true })
-      const carried = loadMap(repo.root, head).map.tests.find((test) => test.title === 'subtracts')!
+      const carried = loadMap(repo.root, edited).map.tests.find((test) => test.title === 'subtracts')!
       assert.ok(carried.recordedAt !== undefined)
 
+      // Refresh rides along with a change; a clean tree stays a zero-test selection.
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return a + b + 0;\n}\n')
       const answer = cbd.select()
       assert.ok(answer.selection.reasons.some((reason) => reason.kind === 'refresh'))
       assert.deepEqual(answer.selected.map((test) => test.title).sort(), ['adds', 'subtracts'])
-      record('third', ['adds'])
+      record('third', ['adds'], edited)
       cbd.build({ incremental: true })
-      assert.equal(loadMap(repo.root, head).map.nonGreen, undefined)
+      assert.equal(loadMap(repo.root, edited).map.nonGreen, undefined)
     } finally {
       cleanup()
     }

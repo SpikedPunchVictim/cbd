@@ -674,6 +674,12 @@ export function dirtyFiles(root: string, stateDir: string, mapsDir: string | und
   }
 }
 
+/** The files that differ between `commit` and HEAD, absolute. */
+function committedSince(top: string, commit: string): string[] {
+  const out = git(top, ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD', '--'])
+  return out.split('\0').flatMap((path) => (path === '' ? [] : [resolve(top, path)]))
+}
+
 /** The repository's top directory, or `root` outside a repository. */
 function repoTop(root: string): string {
   try {
@@ -1053,8 +1059,12 @@ export function createCbd(configured: CbdConfig): Cbd {
         )
       }
 
-      const uncommitted = dirtyFiles(root, stateDir, mapsDir)
       const top = repoTop(root)
+      // Uncommitted as of the map's commit: what a commit made since the recording
+      // holds is not in it either.
+      const uncommitted = [
+        ...new Set([...dirtyFiles(root, stateDir, mapsDir), ...committedSince(top, commit)]),
+      ].sort()
       let variance: LinkVariance | undefined
       const map = buildMap(inputs, {
         commit,
@@ -1099,6 +1109,15 @@ export function createCbd(configured: CbdConfig): Cbd {
       )
       map.dirty = dirtied.length > 0
       if (map.dirty) map.dirtyFiles = dirtied
+      const depended = new Set([
+        ...Object.keys(map.files),
+        ...[...map.load, ...map.between, ...map.teardown].map((ref) => ref[0]),
+        ...Object.keys(map.reads ?? {}),
+      ])
+      const mismatched = dirtied.filter(
+        (file) => depended.has(file) || map.dirReads?.[dirname(file)] !== undefined,
+      )
+      if (mismatched.length > 0) map.dirtyEvidence = mismatched
       let out = map
       let incremental: BuildResult['incremental']
       // A plain build of an incomplete run would forget every test that did not
