@@ -718,6 +718,12 @@ export function select(
     }
     const tests = uniqueSorted([...observers, ...extra])
     for (const index of tests) selected.add(index)
+    // A spec can declare tests from what a module holds at load, such as a table
+    // of cases, and a new row is in no map. Only the whole file reaches it.
+    for (const index of observers) {
+      const file = map.tests[index]!.file
+      if (file !== null) whole.add(file)
+    }
     reasons.push({ kind: 'file', file: path, tests, shards: map.loadShards![path]!.length })
   }
 

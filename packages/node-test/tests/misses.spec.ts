@@ -166,6 +166,24 @@ test.group('misses', () => {
     })
   })
 
+  test('a row added to a table a spec makes tests from runs its file whole', () => {
+    withProject('.', (project) => {
+      seed(project)
+      project.write('src/rules.js', 'export const rules = [\n  1,\n]\n')
+      project.write(
+        'test/rules.test.js',
+        spec("import {rules} from '../src/rules.js'", 'for (const n of rules) test(`rule ${n}`, () => assert.ok(n))'),
+      )
+      project.commit()
+      project.record()
+      project.build()
+      project.write('src/rules.js', 'export const rules = [\n  1,\n  2,\n]\n')
+      const { selection } = project.cbd().select()
+      assert.equal(selection.mode, 'subset')
+      assert.deepEqual(selection.files, [join(project.root, 'test/rules.test.js')])
+    })
+  })
+
   test('a change in a sibling package that a test imports runs that test', () => {
     withProject('packages/a', (project) => {
       project.write('packages/a/cbd.config.json', '{}\n')

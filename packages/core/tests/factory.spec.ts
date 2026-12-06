@@ -570,6 +570,29 @@ test.group('createCbd', () => {
     }
   })
 
+  test('a change to code that ran at load runs the loading spec files whole', () => {
+    const { repo, a, spec, cleanup } = prepared()
+    try {
+      const rules = join(dirname(a), 'rules.ts')
+      repo.write('src/rules.ts', "export const rules = [\n  'one',\n]\n")
+      const head = repo.commit('rules')
+      writeShard(repo.root, 'run.ndjson', shardText(head, [{ title: 'rule one', file: spec, touches: [] }], { buckets: { load: [ref(rules, '<module>@0', 1, 3)] } }))
+      const cbd = createCbd({ root: repo.root })
+      cbd.build()
+
+      // The new row's test is in no map, so only the whole file reaches it.
+      repo.write('src/rules.ts', "export const rules = [\n  'one',\n  'two',\n]\n")
+      assert.deepEqual(cbd.select().selection.files, [spec])
+
+      // An edit to a function no spec ran at load still names tests only.
+      repo.write('src/rules.ts', "export const rules = [\n  'one',\n]\n")
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      assert.equal(cbd.select().selection.files, undefined)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('an incremental build owes a declared test that no map has a result for', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

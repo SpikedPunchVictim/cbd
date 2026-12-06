@@ -27,6 +27,10 @@ until a tag is pushed and the publish workflow runs.
   filed under the commit, so a later change could land on the wrong function: a **miss**. Such a map
   now runs everything until rebuilt from committed files, and `collect` builds nothing if HEAD moved
   while the tests ran.
+- **A case added to a table in a source file did not run.** A spec that makes tests from what a
+  module exports (`for (const rule of rules) test(…)`) selected only the tests already in the map: a
+  **miss**, and a lasting one on `node:test`. A change to code that ran while spec files loaded now
+  also lists those files in `selection.files`, so they run whole.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `cbd run` stops when another `begin` or `update` replaced its session while the command ran.
