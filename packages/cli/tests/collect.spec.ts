@@ -217,7 +217,7 @@ test.group('cbd collect', () => {
       const notes = readdirSync(shards).filter((name) => name.endsWith('.start.json'))
       assert.equal(notes.length, 1)
       const noted = JSON.parse(readFileSync(join(shards, notes[0]!), 'utf8')) as { dirty: string[] }
-      assert.deepEqual(noted.dirty.map((file) => file.slice(file.lastIndexOf('data/'))), ['data/limits.json'])
+      assert.deepEqual(noted.dirty.map((file) => file.replace(/\\/g, '/').slice(file.replace(/\\/g, '/').lastIndexOf('data/'))), ['data/limits.json'])
     } finally {
       cleanup()
     }
@@ -386,7 +386,7 @@ test.group('cbd collect', () => {
       const result = invoke(root, 'collect', '--no-select', '--', process.execPath, runner, join(root, 'log.ndjson'), a, spec)
 
       assert.equal(result.code, EXIT.ok)
-      assert.match(result.err.join('\n'), /no map built.*src\/a\.ts/)
+      assert.match(result.err.join('\n'), /no map built.*src[\\/]a\.ts/)
       assert.equal(readFileSync(file, 'utf8'), before)
       // The map the edit started from still names the tests it reaches.
       const answer = JSON.parse(invoke(root, 'select', '--format', 'json').out.join('\n')) as {
@@ -1327,7 +1327,7 @@ test.group('cbd verify and select --against', () => {
         ['sub', 'mul'],
       )
       const varied = invoke(root, 'build', '--variance')
-      assert.match(varied.out.join('\n'), /variance: 2 links not in every recording, over 1 test .*\n {2}tests\/a\.spec\.ts: 2 links in 1 test/)
+      assert.match(varied.out.join('\n'), /variance: 2 links not in every recording, over 1 test .*\n {2}tests[\\/]a\.spec\.ts: 2 links in 1 test/)
       // The third run fails: its status is the answer, and no fourth run happens.
       assert.equal(invoke(root, 'collect', '--no-select', '--repeat', '3', '--', node, suite).code, 3)
       assert.equal(readFileSync(count, 'utf8'), '3')
@@ -1495,7 +1495,7 @@ test.group('cbd update', () => {
       const commit = repo.commit('unmapped')
       const uncovered = update(fixture, ['--suite', 'other=elsewhere/**'])
       assert.equal(uncovered.code, EXIT.error)
-      assert.match(uncovered.err.join('\n'), /every test has to run.*in no suite: tests\/a\.spec\.ts/)
+      assert.match(uncovered.err.join('\n'), /every test has to run.*in no suite: tests[\\/]a\.spec\.ts/)
       assert.deepEqual(ran(uncovered.out), [])
       assert.equal(existsSync(join(mapDir(root), commit)), false)
 
@@ -1558,7 +1558,7 @@ test.group('cbd update', () => {
       repo.commit('add a spec')
       const done = update(fixture, [...suites, '--require-selected'])
       assert.equal(done.code, EXIT.error)
-      assert.match(done.out.join('\n'), /never run, selected whole until it does: tests\/new\.spec\.ts/)
+      assert.match(done.out.join('\n'), /never run, selected whole until it does: tests[\\/]new\.spec\.ts/)
       // Any change in scope selects it, though nothing links it to the change.
       swap(fixture)
       const selected = invoke(root, 'select', '--format', 'json').out.join('\n')
@@ -1568,7 +1568,7 @@ test.group('cbd update', () => {
       repo.commit('unmapped')
       const refused = update(fixture, ['--suite', 'one=tests/a.spec.ts'])
       assert.equal(refused.code, EXIT.error)
-      assert.match(refused.err.join('\n'), /in no suite: tests\/new\.spec\.ts/)
+      assert.match(refused.err.join('\n'), /in no suite: tests[\\/]new\.spec\.ts/)
     } finally {
       fixture.cleanup()
     }
@@ -1594,6 +1594,8 @@ test.group('cbd update', () => {
 
   // git's file list passes Node's default output buffer in a large repository.
   test('works in a repository whose file list is over a megabyte', () => {
+    // Paths this long pass Windows' limit, and the buffer is the same on every platform.
+    if (process.platform === 'win32') return
     const fixture = prepared()
     try {
       const { repo, root } = fixture
@@ -1696,7 +1698,7 @@ await import(${JSON.stringify(pathToFileURL(join(root, runner)).href)})
       repo.write('lib/b.ts', 'export function sub(a, b) {\n  return -(b - a);\n}\n')
       const done = invoke(root, 'update', '--suite', 'all=**', '--', node, '-e', '', '{suite}')
       assert.equal(done.code, EXIT.error)
-      assert.match(done.err.join('\n'), /clean tree.*lib\/b\.ts/)
+      assert.match(done.err.join('\n'), /clean tree.*lib[\\/]b\.ts/)
       assert.deepEqual(ran(done.out), [])
     } finally {
       cleanup()
@@ -1728,7 +1730,7 @@ await import(${JSON.stringify(pathToFileURL(join(root, runner)).href)})
       repo.commit('unmapped')
       const done = invoke(root, 'update', '--suite', 'other=elsewhere/**', '--', node, '-e', '', '{suite}')
       assert.equal(done.code, EXIT.error)
-      assert.match(done.err.join('\n'), /every test has to run.*dist\/b\.spec\.js/)
+      assert.match(done.err.join('\n'), /every test has to run.*dist[\\/]b\.spec\.js/)
       assert.doesNotMatch(done.err.join('\n'), /old\.spec/)
       assert.deepEqual(ran(done.out), [])
     } finally {

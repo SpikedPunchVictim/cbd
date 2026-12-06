@@ -65,6 +65,12 @@ test('a child sees neither variable, and every file stays narrowed', () => {
 }).timeout(60_000)
 
 test('process isolation turned off in NODE_OPTIONS is noticed', () => {
+  // Some Node releases refuse the flag in NODE_OPTIONS, so there is nothing to notice.
+  const probe = spawnSync(process.execPath, ['-e', '0'], {
+    env: { ...process.env, NODE_OPTIONS: '--test-isolation="none"' },
+    encoding: 'utf8',
+  })
+  if (probe.status !== 0) return
   const dir = mkdtempSync(join(packageRoot, 'cbd-node-test-child-'))
   try {
     writeFileSync(join(dir, 'a.test.mjs'), spec('a'))

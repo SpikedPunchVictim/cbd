@@ -323,9 +323,11 @@ test.group('createCbd', () => {
   test('tests that ran code outside the repository are selected on every change', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {
-      // Any real file outside the fixture repository and the temp directory. This
-      // checkout may itself be under the temp directory; the Node binary is not.
-      const sibling = process.execPath
+      // Any real text file outside the fixture repository and the temp directory: this
+      // spec, unless the checkout is itself under the temp directory.
+      const here = fileURLToPath(import.meta.url)
+      const underTemp = [tmpdir(), '/tmp'].some((dir) => !relative(realpath(dir), here).startsWith('..'))
+      const sibling = underTemp ? process.execPath : here
       writeShard(
         repo.root,
         'run.ndjson',
@@ -488,7 +490,7 @@ test.group('createCbd', () => {
       cbd.build()
       assert.equal(loadMap(root, commit).map.dirty, false)
       repo.write('lib/data.json', '[]\n')
-      assert.throws(() => cbd.build(), /\.\.\/lib\/data\.json/)
+      assert.throws(() => cbd.build(), /\.\.[\\/]lib[\\/]data\.json/)
     } finally {
       repo.cleanup()
     }
@@ -732,7 +734,7 @@ test.group('createCbd', () => {
 
       // The superproject's diff never reports an edit inside it, so the tests are marked.
       cbd.build({ full: true })
-      assert.ok(Object.keys(loadMap(root, commit).map.opaque ?? {}).some((key) => /sub\/x\.js, which is in a git submodule/.test(key)))
+      assert.ok(Object.keys(loadMap(root, commit).map.opaque ?? {}).some((key) => /sub[\\/]x\.js, which is in a git submodule/.test(key)))
 
       // A submodule with uncommitted edits is a dirty recording of what ran in it.
       writeFileSync(join(root, 'sub/data.json'), '{"a":2}\n')
@@ -847,7 +849,7 @@ test.group('createCbd', () => {
       stamp({ [data]: [createHash('sha1').update('{"slow":true}\n').digest('hex')] })
       assert.throws(
         () => cbd.build({ full: true }),
-        (error: unknown) => error instanceof DirtyRecordingError && /data\/flags\.json/.test(error.message),
+        (error: unknown) => error instanceof DirtyRecordingError && /data[\\/]flags\.json/.test(error.message),
       )
     } finally {
       repo.cleanup()
@@ -884,7 +886,7 @@ test.group('createCbd', () => {
       assert.throws(
         () => cbd.build({ full: true }),
         (error: unknown) =>
-          error instanceof DirtyRecordingError && /data\/flags\.json changed while the tests ran/.test(error.message),
+          error instanceof DirtyRecordingError && /data[\\/]flags\.json changed while the tests ran/.test(error.message),
       )
 
       // A file the run wrote itself holds no version to compare, so restoring it passes.
@@ -968,7 +970,7 @@ test.group('createCbd', () => {
         (error: unknown) =>
           error instanceof DirtyRecordingError &&
           // The file is clean now; the note is what makes it count, so it is named.
-          /edited when a run started.*\.cbd\/shards\/run\.start\.json/.test(error.message),
+          /edited when a run started.*\.cbd[\\/]shards[\\/]run\.start\.json/.test(error.message),
       )
     } finally {
       repo.cleanup()
@@ -1014,7 +1016,7 @@ test.group('createCbd', () => {
       record()
       assert.throws(() => cbd.build({ full: true }), (error: unknown) => {
         assert.ok(error instanceof DirtyRecordingError)
-        assert.match(error.message, /src\/a\.ts/)
+        assert.match(error.message, /src[\\/]a\.ts/)
         return true
       })
       // The map for the commit is as it was, so the edit still selects from it.
@@ -1067,7 +1069,7 @@ test.group('createCbd', () => {
       const config = join(realpath(repo.root), 'fixtures/config.json')
       lines.splice(1, 0, JSON.stringify({ type: 'loadReads', file: null, reads: [config], dirReads: [] }))
       writeShard(repo.root, 'run.ndjson', lines.join('\n'))
-      assert.throws(() => createCbd({ root: repo.root }).build({ full: true }), /fixtures\/config\.json/)
+      assert.throws(() => createCbd({ root: repo.root }).build({ full: true }), /fixtures[\\/]config\.json/)
     } finally {
       cleanup()
     }
@@ -1082,7 +1084,7 @@ test.group('createCbd', () => {
       repo.write('fixtures/sub/two.txt', '2\n')
       const lines = shardText(head, [{ title: 'adds', file: spec, touches: [ref(a, 'add@0', 1, 3)], dirReads: [join(root, 'fixtures')] }]).split('\n')
       writeShard(repo.root, 'run.ndjson', lines.join('\n'))
-      assert.throws(() => createCbd({ root: repo.root }).build({ full: true }), /fixtures\/sub\/two\.txt/)
+      assert.throws(() => createCbd({ root: repo.root }).build({ full: true }), /fixtures[\\/]sub[\\/]two\.txt/)
       assert.notEqual(head, commit)
     } finally {
       cleanup()
