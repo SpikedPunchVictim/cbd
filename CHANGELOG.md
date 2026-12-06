@@ -3,7 +3,7 @@
 All packages share a version. Dates are release dates; the working tree is `unreleased`
 until a tag is pushed and the publish workflow runs.
 
-## 1.0.0 — unreleased
+## 1.0.0 — 2026-12-06
 
 - **Breaking: maps built before 1.0.0 are not read.** They lack evidence that selection now relies
   on. `collect` records everything once and builds a fresh map; if you build maps yourself, record a
