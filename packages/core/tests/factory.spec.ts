@@ -709,7 +709,13 @@ test.group('createCbd', () => {
       repo.write('data/limits.json', '{"limit": 6}\n')
       writeStartSnapshot(root, '.cbd', undefined, shard)
       repo.git(['checkout', '--', 'data/limits.json'])
-      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
+      assert.throws(
+        () => cbd.build({ full: true }),
+        (error: unknown) =>
+          error instanceof DirtyRecordingError &&
+          // The file is clean now; the note is what makes it count, so it is named.
+          /edited when a run started.*\.cbd\/shards\/run\.start\.json/.test(error.message),
+      )
     } finally {
       repo.cleanup()
     }

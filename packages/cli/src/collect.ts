@@ -284,6 +284,7 @@ function buildAfterRun(
   options: CollectOptions,
   stateDir: string,
   shards: string[],
+  startNote: string,
   plan: SelectionPlan,
   out: (line: string) => void,
   err: (line: string) => void,
@@ -319,7 +320,15 @@ function buildAfterRun(
     }
     // The tests ran and their result stands; the map describes a tree that is gone.
     if (error instanceof DirtyRecordingError) {
-      err(error.message + (existsSync(map) ? ` The map at ${shown(options.root, map)} is unchanged.` : ''))
+      // Its shards describe bytes the commit does not hold and can never build; left
+      // in the folder they would refuse every later build at this commit.
+      for (const shard of shards) rmSync(shard, { force: true })
+      rmSync(startNote, { force: true })
+      err(
+        error.message +
+          (existsSync(map) ? ` The map at ${shown(options.root, map)} is unchanged.` : '') +
+          ' This run\'s shards were removed.',
+      )
       return null
     }
     const message = error instanceof Error ? error.message : String(error)
@@ -510,7 +519,15 @@ export function collect(options: CollectOptions): number {
     if (status !== 0 && !past && options.build && wroteShard) {
       err('cbd: no map was built from the failed run; fix the failures and collect again')
     } else if (options.build && wroteShard) {
-      const failure = buildAfterRun(past ? { ...options, incremental: true } : options, stateDir, written, plan, out, err)
+      const failure = buildAfterRun(
+        past ? { ...options, incremental: true } : options,
+        stateDir,
+        written,
+        join(shardDir, `${runStem}.start.json`),
+        plan,
+        out,
+        err,
+      )
       if (failure !== null) return failure
     }
 

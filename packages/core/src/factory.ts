@@ -752,9 +752,9 @@ export function writeStartSnapshot(
   )
 }
 
-/** The files that were dirty when the runs that wrote `shards` started. */
-function dirtyAtStart(shards: string[]): string[] {
-  const found = new Set<string>()
+/** The files that were dirty when the runs that wrote `shards` started, and the note that says so. */
+function dirtyAtStart(shards: string[]): Map<string, string> {
+  const found = new Map<string, string>()
   for (const dir of new Set(shards.map((path) => dirname(path)))) {
     if (!existsSync(dir)) continue
     for (const name of readdirSync(dir)) {
@@ -764,7 +764,7 @@ function dirtyAtStart(shards: string[]): string[] {
       const path = join(dir, name)
       try {
         const parsed = JSON.parse(readFileSync(path, 'utf8')) as { dirty: string[] }
-        for (const file of parsed.dirty) found.add(file)
+        for (const file of parsed.dirty) if (!found.has(file)) found.set(file, path)
       } catch (error) {
         throw new Error(
           `cbd: cannot read ${path} (${(error as Error).message}); delete it, or record again`,
@@ -772,7 +772,7 @@ function dirtyAtStart(shards: string[]): string[] {
       }
     }
   }
-  return [...found]
+  return found
 }
 
 /** The files that differ between `commit` and HEAD, absolute. */
@@ -1194,13 +1194,11 @@ export function createCbd(configured: CbdConfig): Cbd {
       const top = repoTop(root)
       // Uncommitted as of the map's commit: what a commit made since the recording
       // holds is not in it either.
-      const uncommitted = [
-        ...new Set([
-          ...dirtyFiles(root, stateDir, mapsDir),
-          ...committedSince(top, commit),
-          ...dirtyAtStart(paths.filter((path) => inputs.some((input) => input.name === relative(root, path)))),
-        ]),
-      ].sort()
+      const now = [...dirtyFiles(root, stateDir, mapsDir), ...committedSince(top, commit)]
+      const notedAtStart = dirtyAtStart(
+        paths.filter((path) => inputs.some((input) => input.name === relative(root, path))),
+      )
+      const uncommitted = [...new Set([...now, ...notedAtStart.keys()])].sort()
       let variance: LinkVariance | undefined
       const map = buildMap(inputs, {
         commit,
@@ -1447,11 +1445,27 @@ export function createCbd(configured: CbdConfig): Cbd {
         )
       }
       if (depended.length > 0) {
+        // A file that is clean now counts only because a run noted it at its start; say
+        // which note, or "commit or revert" cannot help.
+        const stillDirty = new Set(now)
+        const notes = [
+          ...new Set(
+            depended.flatMap((file) =>
+              stillDirty.has(file) || !notedAtStart.has(file) ? [] : [notedAtStart.get(file)!],
+            ),
+          ),
+        ]
+        const staleNotes =
+          notes.length === 0
+            ? ''
+            : ` Some were edited when a run started and are clean now: delete ` +
+              `${notes.map((note) => relative(root, note)).join(', ')} and the shards beside it.`
         throw new DirtyRecordingError(
           `cbd: no map built: the recording ran or read files that differ from commit ${commit.slice(0, 7)}: ` +
             `${depended.slice(0, 5).map((file) => relative(root, file)).join(', ')}` +
             `${depended.length > 5 ? ` and ${depended.length - 5} more` : ''}. ` +
-            'Commit or revert them, or ignore them in git if a test writes them, then record again.',
+            'Commit or revert them, or ignore them in git if a test writes them, then record again.' +
+            staleNotes,
           depended,
         )
       }

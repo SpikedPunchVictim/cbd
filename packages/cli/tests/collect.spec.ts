@@ -398,6 +398,23 @@ test.group('cbd collect', () => {
     }
   })
 
+  test('a collect refused over an edited file removes the shards and note it wrote', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('src/a.ts', 'export function add(a, b) {\n  return b + a;\n}\n')
+      const refused = invoke(root, 'collect', '--no-select', '--', process.execPath, runner, join(root, 'log.ndjson'), a, spec)
+      assert.match(refused.err.join('\n'), /no map built/)
+      assert.match(refused.err.join('\n'), /This run's shards were removed/)
+      // What the refused run wrote could never build, so it is not left to refuse
+      // every later build at this commit.
+      const left = readdirSync(join(root, '.cbd', 'shards')).filter((name) => name.startsWith('collect-'))
+      assert.deepEqual(left, [])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('build names the shards of another commit that it left out', () => {
     const { root, a, spec, cleanup } = prepared()
     try {
