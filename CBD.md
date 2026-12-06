@@ -451,11 +451,16 @@ read, and a version 2 header carrying a group record is refused.
   `cbd build` (and by `cbd collect`, which builds in the same process). A missing rule
   makes a path unknown, which escalates to `mode: all`; it never under-selects.
 - A shard with no `end` record was interrupted: `cbd build` refuses it unless `--partial`, and says so.
-- A shard from a dirty tree is accepted but its map is marked `dirty`; selection warns. Where a
-  differing file is one the tests ran, loaded, read or listed (anywhere under a listed directory),
+- A shard from a tree dirty in files the tests did not touch is accepted, and its map is marked
+  `dirty`; selection warns. Where a differing file is one the tests ran, loaded, read or listed (anywhere under a listed directory),
   `build` refuses with `DirtyRecordingError` and writes nothing: line numbers and behaviour are those
   of bytes the commit does not hold, and a reverted edit shows in no diff. "Differing" is measured
   against the map's commit, so a commit made between recording and building does not hide an edit.
+  The same refusal covers a read joined to its source by a source map or projection, a `package.json`
+  beside code that ran, a symlink standing for a file that ran, a submodule with edits, and a tracked
+  file read during the run that no longer holds the bytes its first read saw (the shard's
+  `readStamps` record carries a SHA-1 per file, for files up to 8 MiB). A failing `git status` is an
+  error, not a clean tree.
 
 ---
 

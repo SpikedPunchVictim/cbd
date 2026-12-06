@@ -32,7 +32,18 @@ until a tag is pushed and the publish workflow runs.
   `collect` builds nothing if HEAD moved while the tests ran. Commit the file, or ignore it in git
   if a test writes it. `collect` and `run` note the files that differ when they start
   (`<stem>.start.json` beside the shard), so a file edited at the start and reverted before the
-  build still counts.
+  build still counts. The refusal also covers a read joined to its source by a source map or
+  projection, a `package.json` beside code that ran, a symlink standing for a file that ran, a git
+  submodule with edits, and a tracked file the tests read that changed during the run and was put
+  back (each read is fingerprinted at first read, up to 8 MiB). A refused `collect` removes the
+  shards and note it wrote, and `cbd build` fails when `git status` fails instead of treating the
+  tree as clean.
+- **Code a test ran from a git submodule made `collect` and `build` fail.** Such files are marked
+  like files outside the repository, since the superproject's diff never names a file inside one.
+- **`emitCheck` kept its verdict when a base `tsconfig` above a nested root changed.** The verdict
+  is now withdrawn when any file the entry extends changed.
+- `cbd update` refuses a dirty tree for a file the map reached by a read or a listing above the
+  root, not only one that ran, instead of running the suites and failing afterwards.
 - `cbd build` now says which shards it left out because they were recorded at another commit, in a
   line of output and in `skippedShards` with `--format json`. A script that empties the shard folder
   before recording can fail on it: HEAD moved while it recorded.

@@ -464,7 +464,13 @@ overrides it; `--config` selects the config file.
   returns the test result. Commit or revert the file, or ignore it in git if a test writes it. A
   file counts if it differs from the map's commit at build time, which includes a commit made since
   the recording, or from HEAD when the run started: `collect` and `run` note those files in a
-  `<stem>.start.json` beside the shards, which `gc` prunes with them.
+  `<stem>.start.json` beside the shards, which `gc` prunes with them. It also counts when the
+  recording reached it another way: a read joined to its source by a source map or a projection, a
+  `package.json` beside or above code that ran, a symlink standing for a file that ran, a git
+  submodule with edits, and a tracked file the tests read that held other bytes then than it does at
+  build time (an edit made and undone during the run). A refused `collect` removes the shards and
+  note it wrote, so they do not block the next build. `cbd build` stops with an error when
+  `git status` itself fails, rather than treating the tree as clean.
 - A map that is dirty only in other files, or older than `maxAgeCommits`, warns, and with `strict`
   escalates to all.
 - An **incremental** map carries a test that was not re-run only when its spec file is unchanged and
