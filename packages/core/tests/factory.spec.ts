@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { loadConfig } from '../src/config.js'
 import { DirtyRecordingError } from '../src/resolve.js'
-import { createCbd, nearestMapCommit, type BuildResult } from '../src/factory.js'
+import { createCbd, nearestMapCommit, writeStartSnapshot, type BuildResult } from '../src/factory.js'
 import { loadMap, saveMap, type CoverageMap } from '../src/map.js'
 import type { Change } from '../src/changes.js'
 import type { Selection } from '../src/select.js'
@@ -559,6 +559,35 @@ test.group('createCbd', () => {
       // A new package nothing imports is unknown, which answers all.
       repo.write('packages/baz/package.json', '{}\n')
       assert.equal(cbd.select().selection.mode, 'all')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a file edited when the run started still counts after it is reverted', () => {
+    const repo = tempRepo()
+    try {
+      const root = realpath(repo.root)
+      const spec = join(root, 'tests/a.spec.ts')
+      const data = join(root, 'data/limits.json')
+      repo.write('.gitignore', '.cbd/\n')
+      repo.write('tests/a.spec.ts', "test('reads', () => {})\n")
+      repo.write('data/limits.json', '{"limit": 5}\n')
+      const commit = repo.commit('base')
+      const cbd = createCbd({ root })
+      const record = (): string =>
+        writeShard(root, 'run.ndjson', shardText(commit, [{ title: 'reads', file: spec, touches: [], reads: [data] }]))
+
+      // A clean start: the same recording builds.
+      const shard = record()
+      writeStartSnapshot(root, '.cbd', undefined, shard)
+      cbd.build({ full: true })
+
+      // Edited when the run started, reverted before the build.
+      repo.write('data/limits.json', '{"limit": 6}\n')
+      writeStartSnapshot(root, '.cbd', undefined, shard)
+      repo.git(['checkout', '--', 'data/limits.json'])
+      assert.throws(() => cbd.build({ full: true }), DirtyRecordingError)
     } finally {
       repo.cleanup()
     }

@@ -18,10 +18,10 @@
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { realpath } from './paths.js'
 import { gitRelative } from './paths.js'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { changesSince, commitsSince, headCommit, mergeChanges, type Change } from './changes.js'
 import { envConfig } from './config.js'
 import { moduleScopeUnchangedFiles } from './emit-check.js'
@@ -680,6 +680,53 @@ export function dirtyFiles(root: string, stateDir: string, mapsDir: string | und
   }
 }
 
+const START_SUFFIX = '.start.json'
+
+/**
+ * Note the files that differ from HEAD as a run starts, beside its shards: a
+ * file edited when the run began and reverted before the build still shaped
+ * what the run saw, and the build can no longer tell.
+ *
+ * `shard` is the path the run was given; every shard the run writes shares its
+ * stem, so the build pairs them by it.
+ */
+export function writeStartSnapshot(
+  root: string,
+  stateDir: string,
+  mapsDir: string | undefined,
+  shard: string,
+): void {
+  const stem = basename(shard, extname(shard))
+  mkdirSync(dirname(shard), { recursive: true })
+  writeFileSync(
+    join(dirname(shard), `${stem}${START_SUFFIX}`),
+    JSON.stringify({ dirty: dirtyFiles(root, stateDir, mapsDir) }),
+  )
+}
+
+/** The files that were dirty when the runs that wrote `shards` started. */
+function dirtyAtStart(shards: string[]): string[] {
+  const found = new Set<string>()
+  for (const dir of new Set(shards.map((path) => dirname(path)))) {
+    if (!existsSync(dir)) continue
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(START_SUFFIX)) continue
+      const stem = name.slice(0, -START_SUFFIX.length)
+      if (!shards.some((path) => dirname(path) === dir && basename(path).startsWith(`${stem}.`))) continue
+      const path = join(dir, name)
+      try {
+        const parsed = JSON.parse(readFileSync(path, 'utf8')) as { dirty: string[] }
+        for (const file of parsed.dirty) found.add(file)
+      } catch (error) {
+        throw new Error(
+          `cbd: cannot read ${path} (${(error as Error).message}); delete it, or record again`,
+        )
+      }
+    }
+  }
+  return [...found]
+}
+
 /** The files that differ between `commit` and HEAD, absolute. */
 function committedSince(top: string, commit: string): string[] {
   const out = git(top, ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD', '--'])
@@ -1082,7 +1129,11 @@ export function createCbd(configured: CbdConfig): Cbd {
       // Uncommitted as of the map's commit: what a commit made since the recording
       // holds is not in it either.
       const uncommitted = [
-        ...new Set([...dirtyFiles(root, stateDir, mapsDir), ...committedSince(top, commit)]),
+        ...new Set([
+          ...dirtyFiles(root, stateDir, mapsDir),
+          ...committedSince(top, commit),
+          ...dirtyAtStart(paths.filter((path) => inputs.some((input) => input.name === relative(root, path)))),
+        ]),
       ].sort()
       let variance: LinkVariance | undefined
       const map = buildMap(inputs, {

@@ -53,6 +53,7 @@ import {
   type CbdConfig,
   type LightSetting,
 } from '@spikedpunch/cbd'
+import { writeStartSnapshot } from '@spikedpunch/cbd/adapter'
 import { deletedSince, notRunLine, reconcile, recordedFailure, unexplained } from './reconcile.js'
 import { logSelection } from './selection-log.js'
 import { EXIT } from './exit.js'
@@ -419,6 +420,7 @@ export function collect(options: CollectOptions): number {
   }
 
   mkdirSync(shardDir, { recursive: true })
+  writeStartSnapshot(options.root, stateDir, options.config.mapsDir, shard)
   // A run can write several shards: one per test file (Jest, Vitest, node:test),
   // a service shard (japa), or one at the base path (mocha, japa). Snapshot the
   // directory so the build takes the ones this run touched, not an older run's.

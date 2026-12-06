@@ -19,7 +19,7 @@ import {
   type BuildResult,
   type CbdConfig,
 } from '@spikedpunch/cbd'
-import { dirtyFiles } from '@spikedpunch/cbd/adapter'
+import { dirtyFiles, writeStartSnapshot } from '@spikedpunch/cbd/adapter'
 import { suiteLabel } from './args.js'
 import { childEnv, planSelection, spawnPlan } from './collect.js'
 import { EXIT } from './exit.js'
@@ -153,6 +153,7 @@ export function runInSession(
     for (const { path, record } of records(dir)) {
       if (record.label !== label) continue
       for (const shard of record.shards) rmSync(join(dir, shard), { force: true })
+      rmSync(path.replace(/\.run\.json$/, '.start.json'), { force: true })
       rmSync(path, { force: true })
     }
   }
@@ -161,6 +162,7 @@ export function runInSession(
   const record: RunRecord = { label, command: options.exec, shards: [] }
   const recordPath = join(dir, `${stem}.run.json`)
   writeFileSync(recordPath, JSON.stringify(record))
+  writeStartSnapshot(options.root, options.config.stateDir ?? '.cbd', options.config.mapsDir, join(dir, `${stem}.ndjson`))
 
   const command = spawnPlan(options.exec)
   const result = spawnSync(command.file, command.args, {

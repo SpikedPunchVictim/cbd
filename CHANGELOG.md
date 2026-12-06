@@ -29,7 +29,9 @@ until a tag is pushed and the publish workflow runs.
   now refuses, names the file and keeps the map already there, when the recording ran, loaded,
   read or listed a file that differs from its commit. `collect` still returns the test result, and
   `collect` builds nothing if HEAD moved while the tests ran. Commit the file, or ignore it in git
-  if a test writes it.
+  if a test writes it. `collect` and `run` note the files that differ when they start
+  (`<stem>.start.json` beside the shard), so a file edited at the start and reverted before the
+  build still counts.
 - `cbd build` now says which shards it left out because they were recorded at another commit, in a
   line of output and in `skippedShards` with `--format json`. A script that empties the shard folder
   before recording can fail on it: HEAD moved while it recorded.

@@ -204,6 +204,25 @@ test.group('cbd collect', () => {
     }
   })
 
+  test('collect notes the files that differ when it starts, beside the shard', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      repo.write('data/limits.json', '{"limit": 6}\n')
+      const log = join(root, 'log.ndjson')
+
+      const result = invoke(root, 'collect', '--no-select', '--no-build', '--', process.execPath, runner, log, a, spec)
+
+      assert.equal(result.code, EXIT.ok, result.err.join('\n'))
+      const shards = join(root, '.cbd', 'shards')
+      const notes = readdirSync(shards).filter((name) => name.endsWith('.start.json'))
+      assert.equal(notes.length, 1)
+      const noted = JSON.parse(readFileSync(join(shards, notes[0]!), 'utf8')) as { dirty: string[] }
+      assert.deepEqual(noted.dirty.map((file) => file.slice(file.lastIndexOf('data/'))), ['data/limits.json'])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('the first run has no map, says so, and records everything', () => {
     const { root, a, spec, runner, cleanup } = prepared()
     try {
@@ -863,6 +882,27 @@ test('elsewhere the test command is started directly, as typed', () => {
 
 test.group('cbd begin, run, finish', () => {
   const node = process.execPath
+
+  test('a command run in a session notes the files that differ when it starts', () => {
+    const { repo, root, a, spec, runner, cleanup } = prepared()
+    try {
+      assert.equal(invoke(root, 'build').code, EXIT.ok)
+      repo.write('data/limits.json', '{"limit": 6}\n')
+      const log = join(root, '.cbd', 'log.ndjson')
+      assert.equal(invoke(root, 'begin').code, EXIT.ok)
+
+      const ran = invoke(root, 'run', '--label', 'one', '--', process.execPath, runner, log, a, spec)
+
+      assert.equal(ran.code, EXIT.ok, ran.err.join('\n'))
+      const session = join(root, '.cbd', 'session')
+      const found = readdirSync(session, { recursive: true, encoding: 'utf8' }).filter((name) =>
+        name.endsWith('.start.json'),
+      )
+      assert.equal(found.length, 1)
+    } finally {
+      cleanup()
+    }
+  })
 
   test('two commands under one selection make one map', () => {
     const { repo, root, a, spec, runner, cleanup } = prepared()

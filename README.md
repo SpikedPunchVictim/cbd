@@ -463,7 +463,8 @@ overrides it; `--config` selects the config file.
   bytes the commit does not hold, and an edit reverted later shows in no diff. `collect` still
   returns the test result. Commit or revert the file, or ignore it in git if a test writes it. A
   file counts if it differs from the map's commit at build time, which includes a commit made since
-  the recording.
+  the recording, or from HEAD when the run started: `collect` and `run` note those files in a
+  `<stem>.start.json` beside the shards, which `gc` prunes with them.
 - A map that is dirty only in other files, or older than `maxAgeCommits`, warns, and with `strict`
   escalates to all.
 - An **incremental** map carries a test that was not re-run only when its spec file is unchanged and

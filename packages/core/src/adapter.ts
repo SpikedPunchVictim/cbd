@@ -118,7 +118,7 @@ export { installProcessTracking, type ProcessSink } from './process-tracker.js'
 export { SOCKET_DIR_ENV, socketDirFromEnv } from './instrument-protocol.js'
 
 export { realpath } from './paths.js'
-export { dirtyFiles } from './factory.js'
+export { dirtyFiles, writeStartSnapshot } from './factory.js'
 
 export { canonicalProjectionRules, projectPath, type ProjectionRule } from './projection.js'
 
