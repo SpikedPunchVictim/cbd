@@ -31,6 +31,9 @@ until a tag is pushed and the publish workflow runs.
   module exports (`for (const rule of rules) test(…)`) selected only the tests already in the map: a
   **miss**, and a lasting one on `node:test`. A change to code that ran while spec files loaded now
   also lists those files in `selection.files`, so they run whole.
+- `cbd build` now says which shards it left out because they were recorded at another commit, in a
+  line of output and in `skippedShards` with `--format json`. A script that empties the shard folder
+  before recording can fail on it: HEAD moved while it recorded.
 - `cbd update` keeps a map up to date in one command: it runs the suites that have a selected test,
   edited test files whole, and builds the updated map.
 - `cbd run` stops when another `begin` or `update` replaced its session while the command ran.

@@ -150,6 +150,11 @@ export interface BuildResult {
   tests: number
   files: number
   shards: string[]
+  /**
+   * Shards under the state directory that this build did not use because they were
+   * recorded at another commit, relative to the root. Absent when there are none.
+   */
+  skippedShards?: { path: string; commit: string }[]
   /** Present when the map carried tests forward; `partial` is how many files it could not. */
   incremental?: { base: string; carried: number; partial: number }
   /**
@@ -1031,7 +1036,7 @@ export function createCbd(configured: CbdConfig): Cbd {
       const paths = options.shards ?? shardFiles(shardsDir)
 
       const inputs: ShardInput[] = []
-      const skipped: string[] = []
+      const skipped: { path: string; commit: string }[] = []
       for (const path of paths) {
         const text = readFileSync(path, 'utf8')
         // The commit filter runs before the full parse: a shard from another commit
@@ -1041,7 +1046,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         if (options.shards === undefined) {
           const header = shardHeaderOf(text)
           if (header !== null && header.commit !== commit) {
-            skipped.push(`${basename(path)} (commit ${header.commit})`)
+            skipped.push({ path: relative(root, path), commit: header.commit })
             continue
           }
         }
@@ -1055,7 +1060,9 @@ export function createCbd(configured: CbdConfig): Cbd {
         const where = options.shards === undefined ? ` under ${shardsDir} for ${commit}` : ''
         throw new Error(
           `cbd: no shards${where}. Record a run first` +
-            (skipped.length === 0 ? '.' : `; skipped ${skipped.join(', ')}.`),
+            (skipped.length === 0
+              ? '.'
+              : `; skipped ${skipped.map((s) => `${basename(s.path)} (commit ${s.commit})`).join(', ')}.`),
         )
       }
 
@@ -1311,6 +1318,7 @@ export function createCbd(configured: CbdConfig): Cbd {
         path: saved.path,
         bytes: saved.bytes,
         ...(unrun.length === 0 ? {} : { unrun }),
+        ...(skipped.length === 0 ? {} : { skippedShards: skipped }),
         tests: out.tests.length,
         files: Object.keys(out.files).length,
         shards: out.shards,

@@ -593,6 +593,22 @@ test.group('createCbd', () => {
     }
   })
 
+  test('build reports the shards of another commit that it left out', () => {
+    const { repo, a, spec, commit, cleanup } = prepared()
+    try {
+      const cbd = createCbd({ root: repo.root })
+      assert.equal(cbd.build().skippedShards, undefined)
+
+      const other = '0'.repeat(40)
+      writeShard(repo.root, 'older.ndjson', shardText(other, [{ title: 'old', file: spec, touches: [ref(a, 'add@0', 1, 3)] }]))
+      const result = cbd.build()
+      assert.equal(result.commit, commit)
+      assert.deepEqual(result.skippedShards, [{ path: join('.cbd', 'shards', 'older.ndjson'), commit: other }])
+    } finally {
+      cleanup()
+    }
+  })
+
   test('an incremental build owes a declared test that no map has a result for', () => {
     const { repo, a, spec, commit, cleanup } = prepared()
     try {

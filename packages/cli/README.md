@@ -195,6 +195,10 @@ shard with no footer (an interrupted run) when that is deliberate. The test file
 unfinished: each runs whole on any in-scope change until a complete recording of it. A file the run
 never reached is not known to be missing.
 
+Shards of other commits are left out, named in the output and in `skippedShards` with `--format json`;
+the exit code stays 0. If your script empties the folder before recording, treat any as a failure:
+HEAD moved while it recorded.
+
 ### `cbd begin`, `cbd run`, `cbd finish`
 
 `collect` in three steps, for a suite that is more than one test command:

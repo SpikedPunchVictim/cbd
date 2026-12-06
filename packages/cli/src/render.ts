@@ -197,6 +197,12 @@ export function buildLines(result: BuildResult, root: string): string[] {
             'exclude generated code.',
         ]),
     ...(result.variance === undefined ? [] : varianceLines(result.variance, root)),
+    ...(result.skippedShards === undefined
+      ? []
+      : [
+          `left out ${plural(result.skippedShards.length, 'shard')} of another commit ` +
+            `(first: ${result.skippedShards[0]!.path}, commit ${result.skippedShards[0]!.commit})`,
+        ]),
     ...unrunLines(result, root),
   ]
 }

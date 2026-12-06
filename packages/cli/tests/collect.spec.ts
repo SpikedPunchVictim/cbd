@@ -398,6 +398,18 @@ test.group('cbd collect', () => {
     }
   })
 
+  test('build names the shards of another commit that it left out', () => {
+    const { root, a, spec, cleanup } = prepared()
+    try {
+      writeFileSync(join(root, '.cbd', 'shards', 'older.ndjson'), shardText('0'.repeat(40), [{ title: 'old', file: spec, touches: [[a, 'add@0', 1, 3]] }]))
+      const result = invoke(root, 'build')
+      assert.equal(result.code, EXIT.ok)
+      assert.match(result.out.join('\n'), /left out 1 shard of another commit \(first: .*older\.ndjson, commit 0+\)/)
+    } finally {
+      cleanup()
+    }
+  })
+
   test('a commit made while the tests run builds no map', () => {
     const { repo, root, a, spec, runner, cleanup } = prepared()
     try {
