@@ -1408,9 +1408,14 @@ export function carryMap(
 
   const opaque: Record<string, number[]> = {}
   for (const [reason, indices] of Object.entries(next.opaque ?? {})) opaque[reason] = [...indices]
+  // A test this run re-recorded keeps what its earlier process marked: a mark made
+  // while a sibling spec loaded is charged to the whole process, and a narrowed
+  // run that did not load it cannot say it again. A mark the test no longer earns
+  // only over-selects, and a full build drops it.
+  const reRecorded = new Map(next.tests.map((test, index) => [keyOf(test), index] as const))
   for (const [reason, indices] of Object.entries(base.opaque ?? {})) {
     for (const index of indices) {
-      const at = newIndex.get(index) ?? keptIndex.get(index)
+      const at = newIndex.get(index) ?? keptIndex.get(index) ?? reRecorded.get(keyOf(base.tests[index]!))
       if (at === undefined) continue
       ;(opaque[reason] ??= []).push(at)
     }

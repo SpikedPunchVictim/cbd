@@ -723,6 +723,32 @@ test('a later incremental build keeps the partial files an earlier one admitted'
   assert.ok(answer.reasons.some((reason) => reason.kind === 'all' && reason.why === 'partial'))
 })
 
+test('a re-recorded test keeps the mark its earlier process gave every test in it', () => {
+  const SPEC_A = '/repo/tests/a.spec.ts'
+  const SPEC_B = '/repo/tests/b.spec.ts'
+  const base = mergeShards(
+    [
+      shard(
+        's1',
+        [
+          { ...testRecord('a', [ref(A, 'add@0', 1, 3)]), file: SPEC_A },
+          { ...testRecord('b', [ref(B, 'b@0', 1, 2)]), file: SPEC_B },
+        ],
+        { loadReads: [{ file: null, reads: [], dirReads: [], opaque: ['hook spawns a tool'] }] },
+      ),
+    ],
+    { commit: 'c0ffee', builtAt: 'T1' },
+  )
+  // A narrowed run records only `a`, in a process that never ran the hook.
+  const next = mergeShards(
+    [shard('s2', [{ ...testRecord('a', [ref(A, 'add@0', 1, 3)]), file: SPEC_A }])],
+    { commit: 'beef', builtAt: 'T2' },
+  )
+  const carried = carryMap(base, next, new Set())
+  const marked = (carried.opaque?.['hook spawns a tool'] ?? []).map((index) => carried.tests[index]!.title).sort()
+  assert.deepEqual(marked, ['a', 'b'])
+})
+
 test('a dropped opaque test keeps its marker instead of vanishing', () => {
   const SPEC = '/repo/tests/a.spec.ts'
   const base = mergeShards(
